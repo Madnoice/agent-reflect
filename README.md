@@ -262,7 +262,7 @@ lesson path                                           now  this week
 
 - macOS (launchd, notifications), or Linux / WSL2 with systemd running for your user (on WSL2: `systemd=true` under `[boot]` in `/etc/wsl.conf`)
 - [Claude Code](https://claude.com/claude-code) CLI at `~/.local/bin/claude`
-- Python 3.12 and [uv](https://docs.astral.sh/uv/)
+- Python 3.12.7 or newer and [uv](https://docs.astral.sh/uv/); uv downloads one when the system Python is older (Ubuntu 24.04 ships 3.12.3, whose argparse rejects `guard set --error <id> <regex>`)
 - Optional, macOS: [terminal-notifier](https://github.com/julienXX/terminal-notifier) for clickable notifications (falls back to `osascript`). WSL shows a Windows toast through `powershell.exe` with nothing to install (no click action); other Linux uses `notify-send` when it is installed
 - Optional: an authenticated [`gh`](https://cli.github.com/) for the weekly draft PRs
 
