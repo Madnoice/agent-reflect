@@ -118,7 +118,7 @@ def test_write(tmp_path: Path):
 def test_notify_terminal_notifier_with_open(tmp_path: Path):
     calls = []
     digest.notify("msg", tmp_path / "d.md", run=lambda cmd, **kw: calls.append(cmd),
-                  which=lambda name: "/bin/terminal-notifier")
+                  which=lambda name: "/bin/terminal-notifier", system="macos")
     assert calls == [["terminal-notifier", "-title", "agent-reflect", "-message", "msg",
                       "-open", (tmp_path / "d.md").as_uri()]]
 
@@ -127,7 +127,7 @@ def test_notify_with_title_subtitle_and_group(tmp_path: Path):
     calls = []
     digest.notify("✍️ Память 1", tmp_path / "2026-10-23.md", title="🌙 agent-reflect · ночь на 23 октября",
                   subtitle="✅ без ошибок", group=digest.NIGHT_GROUP, run=lambda cmd, **kw: calls.append(cmd),
-                  which=lambda name: "/bin/terminal-notifier")
+                  which=lambda name: "/bin/terminal-notifier", system="macos")
     assert calls == [["terminal-notifier", "-title", "🌙 agent-reflect · ночь на 23 октября",
                       "-subtitle", "✅ без ошибок", "-message", "✍️ Память 1", "-group", "agent-reflect.night",
                       "-open", (tmp_path / "2026-10-23.md").as_uri()]]
@@ -135,13 +135,13 @@ def test_notify_with_title_subtitle_and_group(tmp_path: Path):
 
 def test_notify_osascript_carries_title_and_subtitle():
     calls = []
-    digest.notify("m", title='t "1"', subtitle="s", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
+    digest.notify("m", title='t "1"', subtitle="s", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None, system="macos")
     assert calls == [["osascript", "-e", 'display notification "m" with title "t \\"1\\"" subtitle "s"']]
 
 
 def test_notify_falls_back_to_osascript():
     calls = []
-    digest.notify('say "hi" \\ there', run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
+    digest.notify('say "hi" \\ there', run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None, system="macos")
     assert calls == [["osascript", "-e",
                       'display notification "say \\"hi\\" \\\\ there" with title "agent-reflect"']]
 
@@ -150,8 +150,44 @@ def test_notify_never_raises():
     def boom(cmd, **kw):
         raise subprocess.TimeoutExpired(cmd, 1)
 
-    digest.notify("m", run=boom, which=lambda name: None)
+    digest.notify("m", run=boom, which=lambda name: None, system="macos")
     digest.notify("m", run=boom, which=lambda name: "/x")
+
+
+def test_notify_on_wsl_is_a_windows_toast_whose_text_travels_in_the_environment():
+    calls = []
+    ps = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+    digest.notify('a "quoted" \'line\'', title="🌙 t", subtitle="s", group=digest.NIGHT_GROUP, system="wsl",
+                  run=lambda cmd, **kw: calls.append((cmd, kw["env"])),
+                  which=lambda name: ps if name == "powershell.exe" else None)
+    [(cmd, env)] = calls
+    assert cmd[:4] == [ps, "-NoProfile", "-NonInteractive", "-Command"]
+    assert "quoted" not in cmd[4]  # no user text inside the script: nothing to escape
+    assert env["AGENT_REFLECT_TOAST_TITLE"] == "🌙 t"
+    assert env["AGENT_REFLECT_TOAST_SUBTITLE"] == "s"
+    assert env["AGENT_REFLECT_TOAST_MESSAGE"] == 'a "quoted" \'line\''
+    assert env["AGENT_REFLECT_TOAST_GROUP"] == "agent-reflect.night"
+    assert {"AGENT_REFLECT_TOAST_TITLE", "AGENT_REFLECT_TOAST_SUBTITLE", "AGENT_REFLECT_TOAST_MESSAGE",
+            "AGENT_REFLECT_TOAST_GROUP"} <= set(env["WSLENV"].split(":"))  # what crosses into Windows
+
+
+def test_notify_on_wsl_finds_powershell_off_path():
+    calls = []
+    digest.notify("m", system="wsl", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
+    assert calls[0][0] == "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+
+
+def test_notify_on_linux_uses_notify_send():
+    calls = []
+    digest.notify("m", title="t", subtitle="s", system="linux", run=lambda cmd, **kw: calls.append(cmd),
+                  which=lambda name: "/usr/bin/notify-send" if name == "notify-send" else None)
+    assert calls == [["notify-send", "t", "s\nm"]]
+
+
+def test_notify_on_linux_without_notify_send_stays_silent():
+    calls = []
+    digest.notify("m", system="linux", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
+    assert calls == []
 
 
 def test_skipped_no_project_is_one_line_not_an_error():

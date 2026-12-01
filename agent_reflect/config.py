@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import sys
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -174,6 +175,11 @@ class Config:
         return self.home / "Library" / "LaunchAgents"
 
     @property
+    def systemd_user_dir(self) -> Path:
+        """Where Linux and WSL keep the scheduled runs: systemd user units."""
+        return self.home / ".config" / "systemd" / "user"
+
+    @property
     def state_dir(self) -> Path:
         return self.repo_dir / "state"
 
@@ -203,7 +209,8 @@ class Config:
     @property
     def sandbox_dir(self) -> Path:
         """The model's cwd: outside every git tree, so no repo's CLAUDE.md or settings load."""
-        return self.home / "Library/Caches/agent-reflect/sandbox"
+        caches = "Library/Caches" if sys.platform == "darwin" else ".cache"
+        return self.home / caches / "agent-reflect/sandbox"
 
     @property
     def own_project_prefixes(self) -> tuple[str, ...]:

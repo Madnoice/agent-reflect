@@ -471,10 +471,24 @@ def test_install_failure_is_clean_exit_one(cfg, monkeypatch, capsys):
             raise subprocess.CalledProcessError(5, argv, stderr="Bootstrap failed: 5 token=abcdef123456")
         return None
 
-    monkeypatch.setattr(cli.launchd.install, "__defaults__", (failing,))
+    monkeypatch.setattr(cli.launchd.install, "__defaults__", (failing, "macos"))
     assert cli.main(["install"]) == 1
     err = capsys.readouterr().err
-    assert "Bootstrap failed" in err and "abcdef123456" not in err
+    assert "launchctl failed" in err and "Bootstrap failed" in err and "abcdef123456" not in err
+
+
+def test_install_failure_on_linux_names_systemctl(cfg, monkeypatch, capsys):
+    import subprocess
+
+    def failing(argv, **kw):
+        if argv[:3] == ["systemctl", "--user", "enable"]:
+            raise subprocess.CalledProcessError(1, argv, stderr="Failed to connect to bus token=abcdef123456")
+        return None
+
+    monkeypatch.setattr(cli.launchd.install, "__defaults__", (failing, "wsl"))
+    assert cli.main(["install"]) == 1
+    err = capsys.readouterr().err
+    assert "systemctl failed" in err and "Failed to connect to bus" in err and "abcdef123456" not in err
 
 
 RECENT = "2026-10-20T00:00:00Z"
@@ -710,6 +724,7 @@ def test_runs_record_the_live_lessons_of_each_project_at_their_end(cfg, monkeypa
 @pytest.mark.parametrize("parent,trigger", [(1, "schedule"), (4242, "manual")])
 def test_scheduled_trigger_when_parent_is_launchd(cfg, monkeypatch, parent, trigger):
     _installed(cfg)
+    monkeypatch.delenv("AGENT_REFLECT_TRIGGER", raising=False)
     monkeypatch.setattr(cli.os, "getppid", lambda: parent)
     assert cli._trigger() == trigger
     monkeypatch.setattr(cli.reflect, "run", lambda c, state, **k: _result())
@@ -717,6 +732,16 @@ def test_scheduled_trigger_when_parent_is_launchd(cfg, monkeypatch, parent, trig
     assert cli.main(["reflect"]) == 0
     assert cli.main(["consolidate", "--force"]) == 0
     assert [r["trigger"] for r in _of_type(cfg, "run")] == [trigger, trigger]
+
+
+def test_scheduled_trigger_when_the_systemd_unit_says_so(monkeypatch):
+    monkeypatch.setattr(cli.os, "getppid", lambda: 4242)  # systemd's user manager is no pid 1
+    monkeypatch.setenv("AGENT_REFLECT_TRIGGER", "schedule")
+    assert cli._trigger() == "schedule"
+    monkeypatch.setenv("AGENT_REFLECT_TRIGGER", "something else")
+    assert cli._trigger() == "manual"
+    monkeypatch.delenv("AGENT_REFLECT_TRIGGER")
+    assert cli._trigger() == "manual"
 
 
 def test_backfill_is_journaled_as_manual_backfill(cfg, monkeypatch):

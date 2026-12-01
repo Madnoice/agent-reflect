@@ -39,7 +39,7 @@ def test_install_bootstraps_both_and_snapshots(tmp_path):
     t = cfg.projects_dir / "-proj" / "s1.jsonl"
     write_jsonl(t, [{"type": "user"}])
     run = FakeRun()
-    paths = inst.install(cfg, run=run)
+    paths = inst.install(cfg, run=run, system="macos")
     assert [p.name for p in paths] == [f"{l}.plist" for l in inst.LABELS.values()]
     for cmd, p in zip(inst.LABELS, paths):
         assert p.parent == cfg.launch_agents_dir
@@ -57,12 +57,12 @@ def test_install_bootstraps_both_and_snapshots(tmp_path):
 def test_uninstall_boots_out_and_removes(tmp_path):
     cfg = Config.under(tmp_path)
     run = FakeRun()
-    paths = inst.install(cfg, run=run)
+    paths = inst.install(cfg, run=run, system="macos")
     run.calls.clear()
-    inst.uninstall(cfg, run=run)
+    inst.uninstall(cfg, run=run, system="macos")
     assert not any(p.exists() for p in paths)
     assert len([c for c in run.calls if c[1] == "bootout"]) == 2
-    inst.uninstall(cfg, run=run)  # idempotent
+    inst.uninstall(cfg, run=run, system="macos")  # idempotent
 
 
 def test_reflect_runs_nightly_and_consolidate_daily_at_0430(tmp_path):
@@ -73,3 +73,60 @@ def test_reflect_runs_nightly_and_consolidate_daily_at_0430(tmp_path):
     assert consolidate["StartCalendarInterval"] == {"Hour": 4, "Minute": 30}
     assert "StartInterval" not in consolidate
     assert consolidate["RunAtLoad"] is True
+
+
+# Linux and WSL: systemd user units instead of launchd agents.
+
+def test_units_run_the_venv_command_on_the_same_schedule(tmp_path):
+    cfg = Config.under(tmp_path)
+    for cmd, at in (("reflect", "03:30"), ("consolidate", "04:30")):
+        units = inst.unit_files(cfg, cmd)
+        assert sorted(units) == [f"agent-reflect-{cmd}.service", f"agent-reflect-{cmd}.timer"]
+        service, timer = units[f"agent-reflect-{cmd}.service"], units[f"agent-reflect-{cmd}.timer"]
+        assert f"ExecStart={cfg.venv_bin} {cmd}\n" in service
+        assert f"WorkingDirectory={cfg.repo_dir}\n" in service
+        assert f"Environment=HOME={cfg.home}\n" in service
+        assert "Environment=AGENT_REFLECT_TRIGGER=schedule\n" in service
+        assert f"StandardOutput=append:{cfg.logs_dir / (cmd + '.out.log')}\n" in service
+        assert f"StandardError=append:{cfg.logs_dir / (cmd + '.err.log')}\n" in service
+        assert f"OnCalendar=*-*-* {at}:00\n" in timer
+        assert "Persistent=true\n" in timer  # a night the machine slept through runs at the next start
+        assert "OnStartupSec=" in timer  # what RunAtLoad does under launchd
+        assert "WantedBy=timers.target" in timer
+
+
+def test_install_on_linux_writes_units_and_enables_the_timers(tmp_path):
+    cfg = Config.under(tmp_path)
+    t = cfg.projects_dir / "-proj" / "s1.jsonl"
+    write_jsonl(t, [{"type": "user"}])
+    run = FakeRun()
+    paths = inst.install(cfg, run=run, system="wsl")
+    assert sorted(p.name for p in paths) == sorted(
+        f"agent-reflect-{c}.{k}" for c in inst.LABELS for k in ("service", "timer"))
+    assert all(p.parent == cfg.systemd_user_dir and p.is_file() for p in paths)
+    assert ["systemctl", "--user", "daemon-reload"] in run.calls
+    for cmd in inst.LABELS:
+        assert ["systemctl", "--user", "enable", "--now", f"agent-reflect-{cmd}.timer"] in run.calls
+    assert not any(c[0] == "launchctl" for c in run.calls)
+    assert not cfg.launch_agents_dir.exists()
+    assert load_state(cfg.state_file).installed_at
+
+
+def test_uninstall_on_linux_disables_and_removes(tmp_path):
+    cfg = Config.under(tmp_path)
+    run = FakeRun()
+    paths = inst.install(cfg, run=run, system="linux")
+    run.calls.clear()
+    inst.uninstall(cfg, run=run, system="linux")
+    assert not any(p.exists() for p in paths)
+    for cmd in inst.LABELS:
+        assert ["systemctl", "--user", "disable", "--now", f"agent-reflect-{cmd}.timer"] in run.calls
+    inst.uninstall(cfg, run=run, system="linux")  # idempotent
+
+
+def test_macos_still_gets_launchd(tmp_path):
+    cfg = Config.under(tmp_path)
+    run = FakeRun()
+    paths = inst.install(cfg, run=run, system="macos")
+    assert [p.suffix for p in paths] == [".plist", ".plist"]
+    assert not any(c[0] == "systemctl" for c in run.calls)

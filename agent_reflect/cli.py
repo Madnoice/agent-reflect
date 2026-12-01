@@ -58,8 +58,13 @@ def _logging_to(cfg: Config, cmd: str) -> Iterator[None]:
 
 
 def _trigger() -> str:
-    """"schedule" when launchd started the run (then it is the parent process), else "manual"."""
-    return "schedule" if os.getppid() == 1 else "manual"
+    """"schedule" when the scheduler started the run, else "manual".
+
+    launchd is the parent process (pid 1); systemd's user manager is not, so its unit says so in the environment.
+    """
+    if os.getppid() == 1 or os.environ.get(launchd.SCHEDULED_ENV) == "schedule":
+        return "schedule"
+    return "manual"
 
 
 def _journal_run(cfg: Config, state: State, kind: str, *, started: datetime, ended: datetime, result: dict,
@@ -508,7 +513,8 @@ def _cmd_install(cfg: Config, args: argparse.Namespace) -> int:
         paths = launchd.install(cfg)
     except subprocess.CalledProcessError as exc:
         err = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-        print(f"agent-reflect: launchctl failed: {scrub(err)[:500]}", file=sys.stderr)
+        tool = Path(str(exc.cmd[0])).name if exc.cmd else "scheduler"
+        print(f"agent-reflect: {tool} failed: {scrub(err)[:500]}", file=sys.stderr)
         return 1
     for path in paths:
         print(path)

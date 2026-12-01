@@ -2,7 +2,7 @@
 
 agent-reflect reads your Claude Code session transcripts every night, finds the mistakes the agent made and the work you had to send back, and writes them down as short lessons in Claude Code's memory, so the next session does not repeat them. Once a week it moves the lessons that keep coming up into your skills.
 
-It runs locally on macOS under launchd and calls the model through your own `claude` CLI. Nothing is sent anywhere else.
+It runs locally — on macOS under launchd, on Linux and WSL2 under systemd user timers — and calls the model through your own `claude` CLI. Nothing is sent anywhere else.
 
 > [!IMPORTANT]
 > **agent-reflect keeps worktrees by default.** The weekly run opens each draft PR from a worktree of its own under `state/worktrees/`, and that worktree stays until a later weekly run sees the PR merged or closed. Only then is it removed, and not even then if it holds uncommitted changes or commits made after the push. Edits a failed push left behind stay in their worktree until the next weekly run rebuilds them and replaces it. To remove each worktree as soon as its PR is open, set `keep_worktrees = false` (see [Configuration](#configuration)).
@@ -260,10 +260,10 @@ lesson path                                           now  this week
 
 ## Requirements
 
-- macOS (launchd, notifications)
+- macOS (launchd, notifications), or Linux / WSL2 with systemd running for your user (on WSL2: `systemd=true` under `[boot]` in `/etc/wsl.conf`)
 - [Claude Code](https://claude.com/claude-code) CLI at `~/.local/bin/claude`
 - Python 3.12 and [uv](https://docs.astral.sh/uv/)
-- Optional: [terminal-notifier](https://github.com/julienXX/terminal-notifier) for clickable notifications (falls back to `osascript`)
+- Optional, macOS: [terminal-notifier](https://github.com/julienXX/terminal-notifier) for clickable notifications (falls back to `osascript`). WSL shows a Windows toast through `powershell.exe` with nothing to install (no click action); other Linux uses `notify-send` when it is installed
 - Optional: an authenticated [`gh`](https://cli.github.com/) for the weekly draft PRs
 
 ## Install
@@ -275,7 +275,7 @@ uv sync
 .venv/bin/agent-reflect install
 ```
 
-`install` writes two launchd agents (`local.agent-reflect.reflect` and `local.agent-reflect.consolidate`) and adds its hooks to `~/.claude/settings.json`: the guard hook and the session-start hook. On its first run it marks what is already in your transcripts as read, so it only learns from sessions after the install.
+`install` writes two launchd agents (`local.agent-reflect.reflect` and `local.agent-reflect.consolidate`) on macOS, or on Linux and WSL two systemd user timers with the same times (`agent-reflect-reflect.timer` and `agent-reflect-consolidate.timer` in `~/.config/systemd/user`, `Persistent=true`, so a night the machine slept through or WSL was not running runs at the next start), and adds its hooks to `~/.claude/settings.json`: the guard hook and the session-start hook. On its first run it marks what is already in your transcripts as read, so it only learns from sessions after the install.
 
 Turn off Claude Code's built-in memory consolidation, or agent-reflect will not touch memory:
 
@@ -288,7 +288,7 @@ Turn off Claude Code's built-in memory consolidation, or agent-reflect will not 
 
 Everything is optional. Without a config file agent-reflect still writes lessons and edits personal skills, and edits no repository.
 
-`~/.config/agent-reflect/config.toml` (always this path: the launchd runs see only `HOME`):
+`~/.config/agent-reflect/config.toml` (always this path: the scheduled runs see only `HOME`):
 
 ```toml
 # Language of reports, the digest, notifications and CLI output: "auto", "en" or "ru".
@@ -352,7 +352,7 @@ uv sync
 uv run --locked pytest -q
 ```
 
-Tests never call the real `claude`, `gh`, `launchctl` or `terminal-notifier`.
+Tests never call the real `claude`, `gh`, `launchctl`, `systemctl`, `terminal-notifier`, `notify-send` or `powershell.exe`.
 
 Changes land through a pull request into `master`. The `tests` check (`.github/workflows/pr-checks.yml`) must pass on a branch that carries the latest `master`: the repository ruleset on `master` requires it and allows no direct or force push.
 

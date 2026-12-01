@@ -11,7 +11,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 
-from . import chart, effect, health, i18n, memory_reads, recent, usage
+from . import chart, effect, health, host, i18n, memory_reads, recent, usage
 from .config import Config
 from .i18n import quoted, t
 from .ledger import Lesson, parse_ts
@@ -540,13 +540,52 @@ def _quoted(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+_POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+# A Windows toast from WSL. The text comes in through the environment (WSLENV carries it across), never
+# inside the script, so nothing needs escaping; PowerShell's own AppId shows it with no app registered.
+_TOAST = r"""
+$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+$lines = @($env:AGENT_REFLECT_TOAST_TITLE, $env:AGENT_REFLECT_TOAST_SUBTITLE, $env:AGENT_REFLECT_TOAST_MESSAGE) |
+  Where-Object { $_ }
+$kind = if (@($lines).Count -ge 3) { 'ToastText04' } else { 'ToastText02' }
+$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(
+  [Windows.UI.Notifications.ToastTemplateType]::$kind)
+$nodes = $xml.GetElementsByTagName('text')
+$i = 0
+foreach ($line in $lines) { if ($i -lt $nodes.Count) { $null = $nodes.Item($i).AppendChild($xml.CreateTextNode($line)) }; $i++ }
+$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+if ($env:AGENT_REFLECT_TOAST_GROUP) { $toast.Tag = 'latest'; $toast.Group = $env:AGENT_REFLECT_TOAST_GROUP }
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier(
+  '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show($toast)
+"""
+
+
+def _toast(message: str, title: str, subtitle: str | None, group: str | None, run, which) -> None:
+    text = {"AGENT_REFLECT_TOAST_TITLE": title, "AGENT_REFLECT_TOAST_SUBTITLE": subtitle or "",
+            "AGENT_REFLECT_TOAST_MESSAGE": message, "AGENT_REFLECT_TOAST_GROUP": group or ""}
+    crossing = ":".join([*text, *filter(None, [os.environ.get("WSLENV")])])
+    env = {**os.environ, **text, "WSLENV": crossing}
+    cmd = [which("powershell.exe") or _POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", _TOAST]
+    run(cmd, check=False, capture_output=True, timeout=_NOTIFY_TIMEOUT, env=env)
+
+
 def notify(message: str, open_path: Path | None = None, *, title: str = "agent-reflect", subtitle: str | None = None,
-           group: str | None = None, run=subprocess.run, which=shutil.which) -> None:
+           group: str | None = None, run=subprocess.run, which=shutil.which, system: str | None = None) -> None:
     """Best effort: a failed notification never fails the run.
 
-    A click opens `open_path` in its default app; `group` replaces the group's previous notification.
+    On macOS a click opens `open_path` in its default app and `group` replaces the group's previous notification.
+    WSL shows a Windows toast (`group` replaces too; no click action), other Linux `notify-send` when installed.
     """
     try:
+        kind = system or host.system()
+        if kind == "wsl":
+            _toast(message, title, subtitle, group, run, which)
+            return
+        if kind != "macos":
+            if which("notify-send"):
+                body = f"{subtitle}\n{message}" if subtitle else message
+                run(["notify-send", title, body], check=False, capture_output=True, timeout=_NOTIFY_TIMEOUT)
+            return
         if which("terminal-notifier"):
             cmd = ["terminal-notifier", "-title", title]
             if subtitle:
