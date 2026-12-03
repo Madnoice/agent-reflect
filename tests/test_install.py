@@ -4,6 +4,7 @@ import os
 import plistlib
 from types import SimpleNamespace
 
+import pytest
 from conftest import write_jsonl
 
 from agent_reflect import install as inst
@@ -80,19 +81,54 @@ def test_reflect_runs_nightly_and_consolidate_daily_at_0430(tmp_path):
 def test_units_run_the_venv_command_on_the_same_schedule(tmp_path):
     cfg = Config.under(tmp_path)
     for cmd, at in (("reflect", "03:30"), ("consolidate", "04:30")):
-        units = inst.unit_files(cfg, cmd)
+        units = inst.unit_files(cfg, cmd, environ={})
         assert sorted(units) == [f"agent-reflect-{cmd}.service", f"agent-reflect-{cmd}.timer"]
         service, timer = units[f"agent-reflect-{cmd}.service"], units[f"agent-reflect-{cmd}.timer"]
-        assert f"ExecStart={cfg.venv_bin} {cmd}\n" in service
+        assert f'ExecStart="{cfg.venv_bin}" {cmd}\n' in service
         assert f"WorkingDirectory={cfg.repo_dir}\n" in service
-        assert f"Environment=HOME={cfg.home}\n" in service
-        assert "Environment=AGENT_REFLECT_TRIGGER=schedule\n" in service
+        assert f'Environment="HOME={cfg.home}"\n' in service
+        assert 'Environment="AGENT_REFLECT_TRIGGER=schedule"\n' in service
+        assert "LANG" not in service and "LC_" not in service
         assert f"StandardOutput=append:{cfg.logs_dir / (cmd + '.out.log')}\n" in service
         assert f"StandardError=append:{cfg.logs_dir / (cmd + '.err.log')}\n" in service
         assert f"OnCalendar=*-*-* {at}:00\n" in timer
         assert "Persistent=true\n" in timer  # a night the machine slept through runs at the next start
-        assert "OnStartupSec=" in timer  # what RunAtLoad does under launchd
+        # not at every start of the user manager: under WSL that is every WSL boot, many a day
+        assert "OnStartupSec=" not in timer
         assert "WantedBy=timers.target" in timer
+
+
+def test_units_quote_and_escape_paths_with_spaces_percent_and_dollar(tmp_path):
+    cfg = Config.under(tmp_path / 'Ivan Petrov 100% "a\\b" $x')
+    service = inst.unit_files(cfg, "reflect", environ={})["agent-reflect-reflect.service"]
+    lines = dict(line.split("=", 1) for line in service.splitlines() if "=" in line and not line.startswith("Env"))
+
+    def word(text):  # one quoted word as systemd reads it back
+        return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
+
+    # checked against systemd 255 (systemd-analyze verify and a real start): `$` stays as is in the executable
+    assert lines["ExecStart"] == word(str(cfg.venv_bin)) + " reflect"
+    assert lines["WorkingDirectory"] == str(cfg.repo_dir).replace("%", "%%")
+    assert lines["StandardOutput"] == "append:" + str(cfg.logs_dir / "reflect.out.log").replace("%", "%%")
+    assert f"Environment={word(f'HOME={cfg.home}')}\n" in service
+    assert "100%%" in lines["ExecStart"] and " $x/" in lines["ExecStart"] and '\\"a\\\\b\\"' in lines["ExecStart"]
+
+
+@pytest.mark.parametrize("folder", ["o'brien", 'say "hi"', "back\\slash"])
+def test_install_refuses_a_path_systemd_cannot_start_before_writing_anything(tmp_path, folder):
+    cfg = Config.under(tmp_path / folder)
+    run = FakeRun()
+    with pytest.raises(inst.UnstartablePath):
+        inst.install(cfg, run=run, system="wsl")
+    assert not cfg.systemd_user_dir.exists() and run.calls == []
+
+
+def test_units_carry_the_locale_of_the_shell_that_installed_them(tmp_path):
+    cfg = Config.under(tmp_path)
+    service = inst.unit_files(cfg, "reflect", environ={"LANG": "ru_RU.UTF-8", "LC_ALL": "", "TERM": "xterm"})[
+        "agent-reflect-reflect.service"]
+    assert 'Environment="LANG=ru_RU.UTF-8"\n' in service
+    assert "LC_ALL" not in service and "TERM" not in service  # an empty variable or any other stays out
 
 
 def test_install_on_linux_writes_units_and_enables_the_timers(tmp_path):
@@ -121,7 +157,20 @@ def test_uninstall_on_linux_disables_and_removes(tmp_path):
     assert not any(p.exists() for p in paths)
     for cmd in inst.LABELS:
         assert ["systemctl", "--user", "disable", "--now", f"agent-reflect-{cmd}.timer"] in run.calls
+        # a run under way stops too, as launchctl bootout stops it on macOS
+        assert ["systemctl", "--user", "stop", f"agent-reflect-{cmd}.service"] in run.calls
     inst.uninstall(cfg, run=run, system="linux")  # idempotent
+
+
+def test_uninstall_on_linux_without_systemctl_still_removes_the_files(tmp_path):
+    cfg = Config.under(tmp_path)
+    paths = inst.install(cfg, run=FakeRun(), system="linux")
+
+    def missing(argv, **kw):
+        raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+    inst.uninstall(cfg, run=missing, system="linux")
+    assert not any(p.exists() for p in paths)
 
 
 def test_macos_still_gets_launchd(tmp_path):

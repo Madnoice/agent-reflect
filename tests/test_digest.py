@@ -146,12 +146,14 @@ def test_notify_falls_back_to_osascript():
                       'display notification "say \\"hi\\" \\\\ there" with title "agent-reflect"']]
 
 
-def test_notify_never_raises():
+@pytest.mark.parametrize("system", ["macos", "wsl", "linux"])
+def test_notify_never_raises(system, tmp_path, monkeypatch):
     def boom(cmd, **kw):
         raise subprocess.TimeoutExpired(cmd, 1)
 
-    digest.notify("m", run=boom, which=lambda name: None, system="macos")
-    digest.notify("m", run=boom, which=lambda name: "/x")
+    monkeypatch.setattr(digest, "_WSL_CONF", tmp_path / "missing")
+    digest.notify("m", run=boom, which=lambda name: None, system=system)
+    digest.notify("m", run=boom, which=lambda name: "/x", system=system)
 
 
 def test_notify_on_wsl_is_a_windows_toast_whose_text_travels_in_the_environment():
@@ -171,7 +173,30 @@ def test_notify_on_wsl_is_a_windows_toast_whose_text_travels_in_the_environment(
             "AGENT_REFLECT_TOAST_GROUP"} <= set(env["WSLENV"].split(":"))  # what crosses into Windows
 
 
-def test_notify_on_wsl_finds_powershell_off_path():
+def test_notify_on_wsl_finds_powershell_off_path(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(digest, "_WSL_CONF", tmp_path / "missing")  # no wsl.conf: the drives are under /mnt/
+    digest.notify("m", system="wsl", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
+    assert calls[0][0] == "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+
+
+@pytest.mark.parametrize("root,expected", [
+    ("/", "/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"),
+    ('"/win/"  # quoted, with a comment', "/win/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"),
+])
+def test_notify_on_wsl_follows_the_automount_root(tmp_path, monkeypatch, root, expected):
+    conf = tmp_path / "wsl.conf"
+    conf.write_text(f"[boot]\nsystemd=true\n\n[automount]\nroot = {root}\n", encoding="utf-8")
+    monkeypatch.setattr(digest, "_WSL_CONF", conf)
+    calls = []
+    digest.notify("m", system="wsl", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
+    assert calls[0][0] == expected
+
+
+def test_notify_on_wsl_with_an_unreadable_wsl_conf_falls_back_to_mnt(tmp_path, monkeypatch):
+    conf = tmp_path / "wsl.conf"
+    conf.write_text("root = / before any [section]\n", encoding="utf-8")  # configparser refuses it
+    monkeypatch.setattr(digest, "_WSL_CONF", conf)
     calls = []
     digest.notify("m", system="wsl", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
     assert calls[0][0] == "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -181,7 +206,14 @@ def test_notify_on_linux_uses_notify_send():
     calls = []
     digest.notify("m", title="t", subtitle="s", system="linux", run=lambda cmd, **kw: calls.append(cmd),
                   which=lambda name: "/usr/bin/notify-send" if name == "notify-send" else None)
-    assert calls == [["notify-send", "t", "s\nm"]]
+    assert calls == [["notify-send", "--", "t", "s\nm"]]
+
+
+def test_notify_send_takes_text_as_text_not_options_or_markup():
+    calls = []
+    digest.notify("-v <module> & co", title="-t", system="linux", run=lambda cmd, **kw: calls.append(cmd),
+                  which=lambda name: "/usr/bin/notify-send")
+    assert calls == [["notify-send", "--", "-t", "-v &lt;module&gt; &amp; co"]]
 
 
 def test_notify_on_linux_without_notify_send_stays_silent():

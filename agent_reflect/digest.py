@@ -1,6 +1,8 @@
 """The weekly digest file, the night's report file and the macOS notification."""
 from __future__ import annotations
 
+import configparser
+import html
 import json
 import os
 import re
@@ -540,7 +542,26 @@ def _quoted(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-_POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+_POWERSHELL_ON_C = "c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+# Where WSL mounts the Windows drives: /mnt/ unless [automount] root in it says otherwise.
+_WSL_CONF = Path("/etc/wsl.conf")
+
+
+def _powershell(which) -> str:
+    """powershell.exe: on PATH in a shell, else under the drives' mount root (a systemd unit's PATH has no /mnt/c)."""
+    found = which("powershell.exe")
+    if found:
+        return found
+    root = "/mnt/"
+    parser = configparser.ConfigParser(interpolation=None, strict=False, inline_comment_prefixes=("#",))
+    try:
+        parser.read_string(_WSL_CONF.read_text(encoding="utf-8", errors="replace"))
+        root = parser.get("automount", "root", fallback=root).strip().strip("'\"") or root
+    except (OSError, configparser.Error):
+        pass
+    return str(Path(root) / _POWERSHELL_ON_C)
+
+
 # A Windows toast from WSL. The text comes in through the environment (WSLENV carries it across), never
 # inside the script, so nothing needs escaping; PowerShell's own AppId shows it with no app registered.
 _TOAST = r"""
@@ -565,7 +586,7 @@ def _toast(message: str, title: str, subtitle: str | None, group: str | None, ru
             "AGENT_REFLECT_TOAST_MESSAGE": message, "AGENT_REFLECT_TOAST_GROUP": group or ""}
     crossing = ":".join([*text, *filter(None, [os.environ.get("WSLENV")])])
     env = {**os.environ, **text, "WSLENV": crossing}
-    cmd = [which("powershell.exe") or _POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", _TOAST]
+    cmd = [_powershell(which), "-NoProfile", "-NonInteractive", "-Command", _TOAST]
     run(cmd, check=False, capture_output=True, timeout=_NOTIFY_TIMEOUT, env=env)
 
 
@@ -584,7 +605,9 @@ def notify(message: str, open_path: Path | None = None, *, title: str = "agent-r
         if kind != "macos":
             if which("notify-send"):
                 body = f"{subtitle}\n{message}" if subtitle else message
-                run(["notify-send", title, body], check=False, capture_output=True, timeout=_NOTIFY_TIMEOUT)
+                # `--`: a text that starts with "-" is no option; the body is markup to most notification servers
+                run(["notify-send", "--", title, html.escape(body, quote=False)], check=False, capture_output=True,
+                    timeout=_NOTIFY_TIMEOUT)
             return
         if which("terminal-notifier"):
             cmd = ["terminal-notifier", "-title", title]

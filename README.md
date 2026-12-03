@@ -277,6 +277,8 @@ uv sync
 
 `install` writes two launchd agents (`local.agent-reflect.reflect` and `local.agent-reflect.consolidate`) on macOS, or on Linux and WSL two systemd user timers with the same times (`agent-reflect-reflect.timer` and `agent-reflect-consolidate.timer` in `~/.config/systemd/user`, `Persistent=true`, so a night the machine slept through or WSL was not running runs at the next start), and adds its hooks to `~/.claude/settings.json`: the guard hook and the session-start hook. On its first run it marks what is already in your transcripts as read, so it only learns from sessions after the install.
 
+On Linux and WSL the timers carry the `LANG` and `LC_*` of the shell you run `install` from, which `language = "auto"` reads: run `install` again after you change them. systemd cannot start a program from a folder whose path holds a quote, an apostrophe or a backslash, so `install` refuses such a folder; spaces are fine.
+
 Turn off Claude Code's built-in memory consolidation, or agent-reflect will not touch memory:
 
 ```json

@@ -474,7 +474,7 @@ def test_install_failure_is_clean_exit_one(cfg, monkeypatch, capsys):
     monkeypatch.setattr(cli.launchd.install, "__defaults__", (failing, "macos"))
     assert cli.main(["install"]) == 1
     err = capsys.readouterr().err
-    assert "launchctl failed" in err and "Bootstrap failed" in err and "abcdef123456" not in err
+    assert "launchctl завершился с ошибкой" in err and "Bootstrap failed" in err and "abcdef123456" not in err
 
 
 def test_install_failure_on_linux_names_systemctl(cfg, monkeypatch, capsys):
@@ -488,7 +488,39 @@ def test_install_failure_on_linux_names_systemctl(cfg, monkeypatch, capsys):
     monkeypatch.setattr(cli.launchd.install, "__defaults__", (failing, "wsl"))
     assert cli.main(["install"]) == 1
     err = capsys.readouterr().err
-    assert "systemctl failed" in err and "Failed to connect to bus" in err and "abcdef123456" not in err
+    assert "systemctl завершился с ошибкой" in err and "Failed to connect to bus" in err and "abcdef123456" not in err
+
+
+def test_install_without_systemctl_is_a_message_not_a_traceback(cfg, monkeypatch, capsys):
+    def missing(argv, **kw):
+        raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+    monkeypatch.setattr(cli.launchd.install, "__defaults__", (missing, "linux"))
+    assert cli.main(["install"]) == 1
+    err = capsys.readouterr().err
+    assert "systemctl не найден" in err and "systemd" in err and "Traceback" not in err
+
+
+def test_install_from_a_path_systemd_refuses_says_to_move_the_repository(cfg, monkeypatch, capsys):
+    def refused(c, run=None, system=None):
+        raise cli.launchd.UnstartablePath("/mnt/c/Users/o'brien/agent-reflect/.venv/bin/agent-reflect")
+
+    monkeypatch.setattr(cli.launchd, "install", refused)
+    assert cli.main(["install"]) == 1
+    err = capsys.readouterr().err
+    assert "o'brien" in err and "перенесите репозиторий" in err
+
+
+def test_uninstall_without_systemctl_still_removes_the_hooks(cfg, monkeypatch):
+    removed = []
+
+    def missing(argv, **kw):
+        raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+    monkeypatch.setattr(cli.launchd.uninstall, "__defaults__", (missing, "linux"))
+    monkeypatch.setattr(cli.guard, "uninstall_hook", lambda c: removed.append(c))
+    assert cli.main(["uninstall"]) == 0
+    assert removed == [cfg]
 
 
 RECENT = "2026-10-20T00:00:00Z"

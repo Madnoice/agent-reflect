@@ -514,7 +514,21 @@ def _cmd_install(cfg: Config, args: argparse.Namespace) -> int:
     except subprocess.CalledProcessError as exc:
         err = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
         tool = Path(str(exc.cmd[0])).name if exc.cmd else "scheduler"
-        print(f"agent-reflect: {tool} failed: {scrub(err)[:500]}", file=sys.stderr)
+        print(t(f"agent-reflect: {tool} failed: {scrub(err)[:500]}",
+                f"agent-reflect: {tool} завершился с ошибкой: {scrub(err)[:500]}"), file=sys.stderr)
+        return 1
+    except launchd.UnstartablePath as exc:
+        print(t(f"agent-reflect: systemd cannot start a program whose path holds a quote, an apostrophe or a "
+                f"backslash: {exc}; move the repository to a folder without them and run install again",
+                f"agent-reflect: systemd не запускает программу, в пути которой есть кавычка, апостроф или обратная "
+                f"косая черта: {exc}; перенесите репозиторий в папку без них и запустите install снова"),
+              file=sys.stderr)
+        return 1
+    except FileNotFoundError as exc:  # no launchctl or systemctl at all: a Linux without systemd
+        missing = Path(str(exc.filename)).name if exc.filename else "scheduler"
+        print(t(f"agent-reflect: {missing} not found: the nightly runs need launchd (macOS) or systemd (Linux, WSL2)",
+                f"agent-reflect: {missing} не найден: ночным запускам нужен launchd (macOS) или systemd (Linux, WSL2)"),
+              file=sys.stderr)
         return 1
     for path in paths:
         print(path)
