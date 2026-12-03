@@ -1,7 +1,9 @@
+import sys
 from pathlib import Path
 
 import pytest
 
+from agent_reflect import config as config_module
 from agent_reflect import i18n
 from agent_reflect.config import Config, ConfigError, load_user_settings, user_config_path
 
@@ -40,14 +42,23 @@ def test_under_no_project_roots_stay_in_root(tmp_path):
 def test_efforts_and_sandbox_outside_any_repo():
     cfg = Config.default(NO_FILE)
     assert cfg.reflect_effort == "medium" and cfg.consolidate_effort == "high"
-    assert cfg.sandbox_dir == Path.home() / "Library/Caches/agent-reflect/sandbox"
+    caches = "Library/Caches" if sys.platform == "darwin" else ".cache"
+    assert cfg.sandbox_dir == Path.home() / caches / "agent-reflect/sandbox"
     assert not cfg.sandbox_dir.is_relative_to(cfg.repo_dir)
 
 
 def test_under_sandbox_stays_in_root(tmp_path):
     cfg = Config.under(tmp_path)
-    assert cfg.sandbox_dir == cfg.home / "Library/Caches/agent-reflect/sandbox"
+    caches = "Library/Caches" if sys.platform == "darwin" else ".cache"
+    assert cfg.sandbox_dir == cfg.home / caches / "agent-reflect/sandbox"
     assert cfg.sandbox_dir.is_relative_to(tmp_path) and not cfg.sandbox_dir.is_relative_to(cfg.repo_dir)
+
+
+def test_sandbox_is_in_the_xdg_cache_off_macos(tmp_path, monkeypatch):
+    monkeypatch.setattr(config_module.sys, "platform", "linux")
+    cfg = Config.under(tmp_path)
+    assert cfg.sandbox_dir == cfg.home / ".cache/agent-reflect/sandbox"
+    assert cfg.systemd_user_dir == cfg.home / ".config/systemd/user"
 
 
 def test_cursor_sync_is_off_for_real_runs_and_on_in_tests(tmp_path):

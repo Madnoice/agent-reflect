@@ -471,10 +471,56 @@ def test_install_failure_is_clean_exit_one(cfg, monkeypatch, capsys):
             raise subprocess.CalledProcessError(5, argv, stderr="Bootstrap failed: 5 token=abcdef123456")
         return None
 
-    monkeypatch.setattr(cli.launchd.install, "__defaults__", (failing,))
+    monkeypatch.setattr(cli.launchd.install, "__defaults__", (failing, "macos"))
     assert cli.main(["install"]) == 1
     err = capsys.readouterr().err
-    assert "Bootstrap failed" in err and "abcdef123456" not in err
+    assert "launchctl завершился с ошибкой" in err and "Bootstrap failed" in err and "abcdef123456" not in err
+
+
+def test_install_failure_on_linux_names_systemctl(cfg, monkeypatch, capsys):
+    import subprocess
+
+    def failing(argv, **kw):
+        if argv[:3] == ["systemctl", "--user", "enable"]:
+            raise subprocess.CalledProcessError(1, argv, stderr="Failed to connect to bus token=abcdef123456")
+        return None
+
+    monkeypatch.setattr(cli.launchd.install, "__defaults__", (failing, "wsl"))
+    assert cli.main(["install"]) == 1
+    err = capsys.readouterr().err
+    assert "systemctl завершился с ошибкой" in err and "Failed to connect to bus" in err and "abcdef123456" not in err
+
+
+def test_install_without_systemctl_is_a_message_not_a_traceback(cfg, monkeypatch, capsys):
+    def missing(argv, **kw):
+        raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+    monkeypatch.setattr(cli.launchd.install, "__defaults__", (missing, "linux"))
+    assert cli.main(["install"]) == 1
+    err = capsys.readouterr().err
+    assert "systemctl не найден" in err and "systemd" in err and "Traceback" not in err
+
+
+def test_install_from_a_path_systemd_refuses_says_to_move_the_repository(cfg, monkeypatch, capsys):
+    def refused(c, run=None, system=None):
+        raise cli.launchd.UnstartablePath("/mnt/c/Users/o'brien/agent-reflect/.venv/bin/agent-reflect")
+
+    monkeypatch.setattr(cli.launchd, "install", refused)
+    assert cli.main(["install"]) == 1
+    err = capsys.readouterr().err
+    assert "o'brien" in err and "перенесите репозиторий" in err
+
+
+def test_uninstall_without_systemctl_still_removes_the_hooks(cfg, monkeypatch):
+    removed = []
+
+    def missing(argv, **kw):
+        raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+    monkeypatch.setattr(cli.launchd.uninstall, "__defaults__", (missing, "linux"))
+    monkeypatch.setattr(cli.guard, "uninstall_hook", lambda c: removed.append(c))
+    assert cli.main(["uninstall"]) == 0
+    assert removed == [cfg]
 
 
 RECENT = "2026-10-20T00:00:00Z"
@@ -710,6 +756,7 @@ def test_runs_record_the_live_lessons_of_each_project_at_their_end(cfg, monkeypa
 @pytest.mark.parametrize("parent,trigger", [(1, "schedule"), (4242, "manual")])
 def test_scheduled_trigger_when_parent_is_launchd(cfg, monkeypatch, parent, trigger):
     _installed(cfg)
+    monkeypatch.delenv("AGENT_REFLECT_TRIGGER", raising=False)
     monkeypatch.setattr(cli.os, "getppid", lambda: parent)
     assert cli._trigger() == trigger
     monkeypatch.setattr(cli.reflect, "run", lambda c, state, **k: _result())
@@ -717,6 +764,16 @@ def test_scheduled_trigger_when_parent_is_launchd(cfg, monkeypatch, parent, trig
     assert cli.main(["reflect"]) == 0
     assert cli.main(["consolidate", "--force"]) == 0
     assert [r["trigger"] for r in _of_type(cfg, "run")] == [trigger, trigger]
+
+
+def test_scheduled_trigger_when_the_systemd_unit_says_so(monkeypatch):
+    monkeypatch.setattr(cli.os, "getppid", lambda: 4242)  # systemd's user manager is no pid 1
+    monkeypatch.setenv("AGENT_REFLECT_TRIGGER", "schedule")
+    assert cli._trigger() == "schedule"
+    monkeypatch.setenv("AGENT_REFLECT_TRIGGER", "something else")
+    assert cli._trigger() == "manual"
+    monkeypatch.delenv("AGENT_REFLECT_TRIGGER")
+    assert cli._trigger() == "manual"
 
 
 def test_backfill_is_journaled_as_manual_backfill(cfg, monkeypatch):

@@ -118,7 +118,7 @@ def test_write(tmp_path: Path):
 def test_notify_terminal_notifier_with_open(tmp_path: Path):
     calls = []
     digest.notify("msg", tmp_path / "d.md", run=lambda cmd, **kw: calls.append(cmd),
-                  which=lambda name: "/bin/terminal-notifier")
+                  which=lambda name: "/bin/terminal-notifier", system="macos")
     assert calls == [["terminal-notifier", "-title", "agent-reflect", "-message", "msg",
                       "-open", (tmp_path / "d.md").as_uri()]]
 
@@ -127,7 +127,7 @@ def test_notify_with_title_subtitle_and_group(tmp_path: Path):
     calls = []
     digest.notify("✍️ Память 1", tmp_path / "2026-10-23.md", title="🌙 agent-reflect · ночь на 23 октября",
                   subtitle="✅ без ошибок", group=digest.NIGHT_GROUP, run=lambda cmd, **kw: calls.append(cmd),
-                  which=lambda name: "/bin/terminal-notifier")
+                  which=lambda name: "/bin/terminal-notifier", system="macos")
     assert calls == [["terminal-notifier", "-title", "🌙 agent-reflect · ночь на 23 октября",
                       "-subtitle", "✅ без ошибок", "-message", "✍️ Память 1", "-group", "agent-reflect.night",
                       "-open", (tmp_path / "2026-10-23.md").as_uri()]]
@@ -135,23 +135,147 @@ def test_notify_with_title_subtitle_and_group(tmp_path: Path):
 
 def test_notify_osascript_carries_title_and_subtitle():
     calls = []
-    digest.notify("m", title='t "1"', subtitle="s", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
+    digest.notify("m", title='t "1"', subtitle="s", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None, system="macos")
     assert calls == [["osascript", "-e", 'display notification "m" with title "t \\"1\\"" subtitle "s"']]
 
 
 def test_notify_falls_back_to_osascript():
     calls = []
-    digest.notify('say "hi" \\ there', run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
+    digest.notify('say "hi" \\ there', run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None, system="macos")
     assert calls == [["osascript", "-e",
                       'display notification "say \\"hi\\" \\\\ there" with title "agent-reflect"']]
 
 
-def test_notify_never_raises():
+@pytest.mark.parametrize("system", ["macos", "wsl", "linux"])
+def test_notify_never_raises(system, tmp_path, monkeypatch):
     def boom(cmd, **kw):
         raise subprocess.TimeoutExpired(cmd, 1)
 
-    digest.notify("m", run=boom, which=lambda name: None)
-    digest.notify("m", run=boom, which=lambda name: "/x")
+    monkeypatch.setattr(digest, "_WSL_CONF", tmp_path / "missing")
+    digest.notify("m", run=boom, which=lambda name: None, system=system)
+    digest.notify("m", run=boom, which=lambda name: "/x", system=system)
+
+
+def test_notify_on_wsl_is_a_windows_toast_whose_text_travels_in_the_environment():
+    calls = []
+    ps = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+    digest.notify('a "quoted" \'line\'', title="🌙 t", subtitle="s", group=digest.NIGHT_GROUP, system="wsl",
+                  run=lambda cmd, **kw: calls.append((cmd, kw["env"])),
+                  which=lambda name: ps if name == "powershell.exe" else None)
+    [(cmd, env)] = calls
+    assert cmd[:4] == [ps, "-NoProfile", "-NonInteractive", "-Command"]
+    assert "quoted" not in cmd[4]  # no user text inside the script: nothing to escape
+    assert env["AGENT_REFLECT_TOAST_TITLE"] == "🌙 t"
+    assert env["AGENT_REFLECT_TOAST_SUBTITLE"] == "s"
+    assert env["AGENT_REFLECT_TOAST_MESSAGE"] == 'a "quoted" \'line\''
+    assert env["AGENT_REFLECT_TOAST_GROUP"] == "agent-reflect.night"
+    assert env["AGENT_REFLECT_TOAST_OPEN"] == ""  # nothing to open: a click only dismisses it
+    assert {"AGENT_REFLECT_TOAST_TITLE", "AGENT_REFLECT_TOAST_SUBTITLE", "AGENT_REFLECT_TOAST_MESSAGE",
+            "AGENT_REFLECT_TOAST_GROUP", "AGENT_REFLECT_TOAST_OPEN"} <= set(env["WSLENV"].split(":"))  # into Windows
+
+
+def test_notify_on_wsl_opens_the_report_on_a_click():
+    report = Path("/home/me/.agent-reflect/reports/2026-10-23.md")
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[0] == "wslpath":
+            return subprocess.CompletedProcess(cmd, 0, stdout="\\\\wsl.localhost\\Ubuntu\\home\\me\\.agent-reflect"
+                                                              "\\reports\\2026-10-23.md\n")
+        calls.append(kw["env"])
+        return subprocess.CompletedProcess(cmd, 0)
+
+    digest.notify("m", report, title="t", group=digest.NIGHT_GROUP, system="wsl", run=run,
+                  which=lambda name: "/mnt/c/x/powershell.exe")
+    wslpath, toast, env = calls
+    assert wslpath == ["wslpath", "-w", str(report)]
+    assert toast[0] == "/mnt/c/x/powershell.exe"
+    assert "activationType" in toast[4] and "AGENT_REFLECT_TOAST_OPEN" in toast[4]
+    assert env["AGENT_REFLECT_TOAST_OPEN"] == "file://wsl.localhost/Ubuntu/home/me/.agent-reflect/reports/2026-10-23.md"
+    assert "AGENT_REFLECT_TOAST_OPEN" in env["WSLENV"].split(":")
+
+
+@pytest.mark.parametrize("answer", [
+    subprocess.CompletedProcess(["wslpath"], 1, stdout=""),
+    subprocess.CompletedProcess(["wslpath"], 0, stdout="\n"),
+    FileNotFoundError("wslpath"),
+    subprocess.TimeoutExpired(["wslpath"], 15),
+])
+def test_notify_on_wsl_still_shows_the_toast_when_wslpath_cannot_say(answer):
+    envs = []
+
+    def run(cmd, **kw):
+        if cmd[0] != "wslpath":
+            envs.append(kw["env"])
+            return subprocess.CompletedProcess(cmd, 0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    digest.notify("m", Path("/home/me/r.md"), system="wsl", run=run, which=lambda name: "/mnt/c/x/powershell.exe")
+    [env] = envs
+    assert env["AGENT_REFLECT_TOAST_MESSAGE"] == "m"
+    assert env["AGENT_REFLECT_TOAST_OPEN"] == ""
+
+
+@pytest.mark.parametrize("windows_path,uri", [
+    ("\\\\wsl.localhost\\Ubuntu-24.04\\home\\me\\r.md", "file://wsl.localhost/Ubuntu-24.04/home/me/r.md"),
+    ("\\\\wsl$\\Ubuntu\\home\\me\\r.md", "file://wsl$/Ubuntu/home/me/r.md"),
+    ("C:\\Users\\Ivan Petrov\\r.md", "file:///C:/Users/Ivan%20Petrov/r.md"),
+    ("C:\\Users\\Иван\\#1 100%.md", "file:///C:/Users/%D0%98%D0%B2%D0%B0%D0%BD/%231%20100%25.md"),
+])
+def test_file_uri_of_a_windows_path(windows_path, uri):
+    assert digest._file_uri(windows_path) == uri
+
+
+def test_notify_on_wsl_finds_powershell_off_path(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(digest, "_WSL_CONF", tmp_path / "missing")  # no wsl.conf: the drives are under /mnt/
+    digest.notify("m", system="wsl", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
+    assert calls[0][0] == "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+
+
+@pytest.mark.parametrize("root,expected", [
+    ("/", "/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"),
+    ('"/win/"  # quoted, with a comment', "/win/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"),
+])
+def test_notify_on_wsl_follows_the_automount_root(tmp_path, monkeypatch, root, expected):
+    conf = tmp_path / "wsl.conf"
+    conf.write_text(f"[boot]\nsystemd=true\n\n[automount]\nroot = {root}\n", encoding="utf-8")
+    monkeypatch.setattr(digest, "_WSL_CONF", conf)
+    calls = []
+    digest.notify("m", system="wsl", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
+    assert calls[0][0] == expected
+
+
+def test_notify_on_wsl_with_an_unreadable_wsl_conf_falls_back_to_mnt(tmp_path, monkeypatch):
+    conf = tmp_path / "wsl.conf"
+    conf.write_text("root = / before any [section]\n", encoding="utf-8")  # configparser refuses it
+    monkeypatch.setattr(digest, "_WSL_CONF", conf)
+    calls = []
+    digest.notify("m", system="wsl", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
+    assert calls[0][0] == "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+
+
+def test_notify_on_linux_uses_notify_send():
+    calls = []
+    digest.notify("m", title="t", subtitle="s", system="linux", run=lambda cmd, **kw: calls.append(cmd),
+                  which=lambda name: "/usr/bin/notify-send" if name == "notify-send" else None)
+    assert calls == [["notify-send", "--", "t", "s\nm"]]
+
+
+def test_notify_send_takes_text_as_text_not_options_or_markup():
+    calls = []
+    digest.notify("-v <module> & co", title="-t", system="linux", run=lambda cmd, **kw: calls.append(cmd),
+                  which=lambda name: "/usr/bin/notify-send")
+    assert calls == [["notify-send", "--", "-t", "-v &lt;module&gt; &amp; co"]]
+
+
+def test_notify_on_linux_without_notify_send_stays_silent():
+    calls = []
+    digest.notify("m", system="linux", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
+    assert calls == []
 
 
 def test_skipped_no_project_is_one_line_not_an_error():

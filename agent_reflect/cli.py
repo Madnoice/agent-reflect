@@ -58,8 +58,13 @@ def _logging_to(cfg: Config, cmd: str) -> Iterator[None]:
 
 
 def _trigger() -> str:
-    """"schedule" when launchd started the run (then it is the parent process), else "manual"."""
-    return "schedule" if os.getppid() == 1 else "manual"
+    """"schedule" when the scheduler started the run, else "manual".
+
+    launchd is the parent process (pid 1); systemd's user manager is not, so its unit says so in the environment.
+    """
+    if os.getppid() == 1 or os.environ.get(launchd.SCHEDULED_ENV) == "schedule":
+        return "schedule"
+    return "manual"
 
 
 def _journal_run(cfg: Config, state: State, kind: str, *, started: datetime, ended: datetime, result: dict,
@@ -508,7 +513,22 @@ def _cmd_install(cfg: Config, args: argparse.Namespace) -> int:
         paths = launchd.install(cfg)
     except subprocess.CalledProcessError as exc:
         err = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-        print(f"agent-reflect: launchctl failed: {scrub(err)[:500]}", file=sys.stderr)
+        tool = Path(str(exc.cmd[0])).name if exc.cmd else "scheduler"
+        print(t(f"agent-reflect: {tool} failed: {scrub(err)[:500]}",
+                f"agent-reflect: {tool} завершился с ошибкой: {scrub(err)[:500]}"), file=sys.stderr)
+        return 1
+    except launchd.UnstartablePath as exc:
+        print(t(f"agent-reflect: systemd cannot start a program whose path holds a quote, an apostrophe or a "
+                f"backslash: {exc}; move the repository to a folder without them and run install again",
+                f"agent-reflect: systemd не запускает программу, в пути которой есть кавычка, апостроф или обратная "
+                f"косая черта: {exc}; перенесите репозиторий в папку без них и запустите install снова"),
+              file=sys.stderr)
+        return 1
+    except FileNotFoundError as exc:  # no launchctl or systemctl at all: a Linux without systemd
+        missing = Path(str(exc.filename)).name if exc.filename else "scheduler"
+        print(t(f"agent-reflect: {missing} not found: the nightly runs need launchd (macOS) or systemd (Linux, WSL2)",
+                f"agent-reflect: {missing} не найден: ночным запускам нужен launchd (macOS) или systemd (Linux, WSL2)"),
+              file=sys.stderr)
         return 1
     for path in paths:
         print(path)

@@ -1,6 +1,8 @@
 """The weekly digest file, the night's report file and the macOS notification."""
 from __future__ import annotations
 
+import configparser
+import html
 import json
 import os
 import re
@@ -10,8 +12,9 @@ import tempfile
 from collections import Counter
 from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
+from urllib.parse import quote
 
-from . import chart, effect, health, i18n, memory_reads, recent, usage
+from . import chart, effect, health, host, i18n, memory_reads, recent, usage
 from .config import Config
 from .i18n import quoted, t
 from .ledger import Lesson, parse_ts
@@ -540,13 +543,100 @@ def _quoted(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+_POWERSHELL_ON_C = "c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+# Where WSL mounts the Windows drives: /mnt/ unless [automount] root in it says otherwise.
+_WSL_CONF = Path("/etc/wsl.conf")
+
+
+def _powershell(which) -> str:
+    """powershell.exe: on PATH in a shell, else under the drives' mount root (a systemd unit's PATH has no /mnt/c)."""
+    found = which("powershell.exe")
+    if found:
+        return found
+    root = "/mnt/"
+    parser = configparser.ConfigParser(interpolation=None, strict=False, inline_comment_prefixes=("#",))
+    try:
+        parser.read_string(_WSL_CONF.read_text(encoding="utf-8", errors="replace"))
+        root = parser.get("automount", "root", fallback=root).strip().strip("'\"") or root
+    except (OSError, configparser.Error):
+        pass
+    return str(Path(root) / _POWERSHELL_ON_C)
+
+
+# A Windows toast from WSL. The text comes in through the environment (WSLENV carries it across), never
+# inside the script, so nothing needs escaping; PowerShell's own AppId shows it with no app registered.
+# A protocol launch is how a toast from an unregistered app opens something: Windows hands the file:// URI
+# to the file's default app.
+_TOAST = r"""
+$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+$lines = @($env:AGENT_REFLECT_TOAST_TITLE, $env:AGENT_REFLECT_TOAST_SUBTITLE, $env:AGENT_REFLECT_TOAST_MESSAGE) |
+  Where-Object { $_ }
+$kind = if (@($lines).Count -ge 3) { 'ToastText04' } else { 'ToastText02' }
+$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(
+  [Windows.UI.Notifications.ToastTemplateType]::$kind)
+$nodes = $xml.GetElementsByTagName('text')
+$i = 0
+foreach ($line in $lines) { if ($i -lt $nodes.Count) { $null = $nodes.Item($i).AppendChild($xml.CreateTextNode($line)) }; $i++ }
+if ($env:AGENT_REFLECT_TOAST_OPEN) {
+  $xml.DocumentElement.SetAttribute('activationType', 'protocol')
+  $xml.DocumentElement.SetAttribute('launch', $env:AGENT_REFLECT_TOAST_OPEN)
+}
+$toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
+if ($env:AGENT_REFLECT_TOAST_GROUP) { $toast.Tag = 'latest'; $toast.Group = $env:AGENT_REFLECT_TOAST_GROUP }
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier(
+  '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show($toast)
+"""
+
+
+def _file_uri(windows_path: str) -> str:
+    r"""`\\wsl.localhost\Ubuntu\x.md` as file://wsl.localhost/Ubuntu/x.md, `C:\a b.md` as file:///C:/a%20b.md.
+
+    Built by hand: PurePath.as_uri() is deprecated from Python 3.14, and Path.as_uri() reads only this system's paths.
+    """
+    slashed = windows_path.replace("\\", "/")
+    return "file:" + ("" if slashed.startswith("//") else "///") + quote(slashed, safe="/:$")
+
+
+def _windows_uri(path: Path, run) -> str:
+    """`path` as Windows reaches it, a file:// URI; "" when wslpath cannot say, and the toast opens nothing."""
+    try:
+        done = run(["wslpath", "-w", str(path)], check=False, capture_output=True, text=True, timeout=_NOTIFY_TIMEOUT)
+        windows_path = (getattr(done, "stdout", "") or "").strip()
+        return _file_uri(windows_path) if getattr(done, "returncode", 1) == 0 and windows_path else ""
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+
+
+def _toast(message: str, title: str, subtitle: str | None, group: str | None, open_path: Path | None, run,
+           which) -> None:
+    text = {"AGENT_REFLECT_TOAST_TITLE": title, "AGENT_REFLECT_TOAST_SUBTITLE": subtitle or "",
+            "AGENT_REFLECT_TOAST_MESSAGE": message, "AGENT_REFLECT_TOAST_GROUP": group or "",
+            "AGENT_REFLECT_TOAST_OPEN": _windows_uri(open_path, run) if open_path else ""}
+    crossing = ":".join([*text, *filter(None, [os.environ.get("WSLENV")])])
+    env = {**os.environ, **text, "WSLENV": crossing}
+    cmd = [_powershell(which), "-NoProfile", "-NonInteractive", "-Command", _TOAST]
+    run(cmd, check=False, capture_output=True, timeout=_NOTIFY_TIMEOUT, env=env)
+
+
 def notify(message: str, open_path: Path | None = None, *, title: str = "agent-reflect", subtitle: str | None = None,
-           group: str | None = None, run=subprocess.run, which=shutil.which) -> None:
+           group: str | None = None, run=subprocess.run, which=shutil.which, system: str | None = None) -> None:
     """Best effort: a failed notification never fails the run.
 
-    A click opens `open_path` in its default app; `group` replaces the group's previous notification.
+    On macOS a click opens `open_path` in its default app and `group` replaces the group's previous notification.
+    WSL shows a Windows toast that does both, other Linux `notify-send` when installed (no click, no replacing).
     """
     try:
+        kind = system or host.system()
+        if kind == "wsl":
+            _toast(message, title, subtitle, group, open_path, run, which)
+            return
+        if kind != "macos":
+            if which("notify-send"):
+                body = f"{subtitle}\n{message}" if subtitle else message
+                # `--`: a text that starts with "-" is no option; the body is markup to most notification servers
+                run(["notify-send", "--", title, html.escape(body, quote=False)], check=False, capture_output=True,
+                    timeout=_NOTIFY_TIMEOUT)
+            return
         if which("terminal-notifier"):
             cmd = ["terminal-notifier", "-title", title]
             if subtitle:

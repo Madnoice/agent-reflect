@@ -2,7 +2,7 @@
 name = "agent-reflect"
 version = "0.1.0"
 description = "Reflects on Claude Code session transcripts and writes lessons into memory"
-requires-python = ">=3.12"
+requires-python = ">=3.12.7"
 dependencies = []
 
 [project.scripts]
