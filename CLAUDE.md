@@ -22,7 +22,7 @@ If GitHub Actions is down, the check never starts and nothing can be merged. For
 
 ## Tests
 
-Tests never call real `claude`, `gh`, `launchctl`, `systemctl`, `terminal-notifier`, `notify-send` or `powershell.exe`; all external calls go through an injected `run` / `runner` / `llm`, and what differs per machine through an explicit `system="macos" | "wsl" | "linux"` (`agent_reflect/host.py`), so every test holds on both CI runners.
+Tests never call real `claude`, `gh`, `launchctl`, `systemctl`, `terminal-notifier`, `notify-send`, `wslpath` or `powershell.exe`; all external calls go through an injected `run` / `runner` / `llm`, and what differs per machine through an explicit `system="macos" | "wsl" | "linux"` (`agent_reflect/host.py`), so every test holds on both CI runners.
 Tests never read the developer's own config: `Config.under(tmp_path)` for paths, `Config.default(<path>)` with a file the test writes; `tests/conftest.py` hides the machine's macOS language preferences and locale variables, so `language = "auto"` resolves the same everywhere.
 
 ## User-facing text

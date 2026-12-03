@@ -263,7 +263,7 @@ lesson path                                           now  this week
 - macOS (launchd, notifications), or Linux / WSL2 with systemd running for your user (on WSL2: `systemd=true` under `[boot]` in `/etc/wsl.conf`)
 - [Claude Code](https://claude.com/claude-code) CLI at `~/.local/bin/claude`
 - Python 3.12.7 or newer and [uv](https://docs.astral.sh/uv/); uv downloads one when the system Python is older (Ubuntu 24.04 ships 3.12.3, whose argparse rejects `guard set --error <id> <regex>`)
-- Optional, macOS: [terminal-notifier](https://github.com/julienXX/terminal-notifier) for clickable notifications (falls back to `osascript`). WSL shows a Windows toast through `powershell.exe` with nothing to install (no click action); other Linux uses `notify-send` when it is installed
+- Optional, macOS: [terminal-notifier](https://github.com/julienXX/terminal-notifier) for clickable notifications (falls back to `osascript`). WSL shows a Windows toast through `powershell.exe` with nothing to install, and a click opens the report or the digest as on macOS; other Linux uses `notify-send` when it is installed
 - Optional: an authenticated [`gh`](https://cli.github.com/) for the weekly draft PRs
 
 ## Install
@@ -354,7 +354,7 @@ uv sync
 uv run --locked pytest -q
 ```
 
-Tests never call the real `claude`, `gh`, `launchctl`, `systemctl`, `terminal-notifier`, `notify-send` or `powershell.exe`.
+Tests never call the real `claude`, `gh`, `launchctl`, `systemctl`, `terminal-notifier`, `notify-send`, `wslpath` or `powershell.exe`.
 
 Changes land through a pull request into `master`. The `tests` check (`.github/workflows/pr-checks.yml`) must pass on a branch that carries the latest `master`: the repository ruleset on `master` requires it and allows no direct or force push.
 

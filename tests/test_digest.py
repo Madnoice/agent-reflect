@@ -169,8 +169,64 @@ def test_notify_on_wsl_is_a_windows_toast_whose_text_travels_in_the_environment(
     assert env["AGENT_REFLECT_TOAST_SUBTITLE"] == "s"
     assert env["AGENT_REFLECT_TOAST_MESSAGE"] == 'a "quoted" \'line\''
     assert env["AGENT_REFLECT_TOAST_GROUP"] == "agent-reflect.night"
+    assert env["AGENT_REFLECT_TOAST_OPEN"] == ""  # nothing to open: a click only dismisses it
     assert {"AGENT_REFLECT_TOAST_TITLE", "AGENT_REFLECT_TOAST_SUBTITLE", "AGENT_REFLECT_TOAST_MESSAGE",
-            "AGENT_REFLECT_TOAST_GROUP"} <= set(env["WSLENV"].split(":"))  # what crosses into Windows
+            "AGENT_REFLECT_TOAST_GROUP", "AGENT_REFLECT_TOAST_OPEN"} <= set(env["WSLENV"].split(":"))  # into Windows
+
+
+def test_notify_on_wsl_opens_the_report_on_a_click():
+    report = Path("/home/me/.agent-reflect/reports/2026-10-23.md")
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[0] == "wslpath":
+            return subprocess.CompletedProcess(cmd, 0, stdout="\\\\wsl.localhost\\Ubuntu\\home\\me\\.agent-reflect"
+                                                              "\\reports\\2026-10-23.md\n")
+        calls.append(kw["env"])
+        return subprocess.CompletedProcess(cmd, 0)
+
+    digest.notify("m", report, title="t", group=digest.NIGHT_GROUP, system="wsl", run=run,
+                  which=lambda name: "/mnt/c/x/powershell.exe")
+    wslpath, toast, env = calls
+    assert wslpath == ["wslpath", "-w", str(report)]
+    assert toast[0] == "/mnt/c/x/powershell.exe"
+    assert "activationType" in toast[4] and "AGENT_REFLECT_TOAST_OPEN" in toast[4]
+    assert env["AGENT_REFLECT_TOAST_OPEN"] == "file://wsl.localhost/Ubuntu/home/me/.agent-reflect/reports/2026-10-23.md"
+    assert "AGENT_REFLECT_TOAST_OPEN" in env["WSLENV"].split(":")
+
+
+@pytest.mark.parametrize("answer", [
+    subprocess.CompletedProcess(["wslpath"], 1, stdout=""),
+    subprocess.CompletedProcess(["wslpath"], 0, stdout="\n"),
+    FileNotFoundError("wslpath"),
+    subprocess.TimeoutExpired(["wslpath"], 15),
+])
+def test_notify_on_wsl_still_shows_the_toast_when_wslpath_cannot_say(answer):
+    envs = []
+
+    def run(cmd, **kw):
+        if cmd[0] != "wslpath":
+            envs.append(kw["env"])
+            return subprocess.CompletedProcess(cmd, 0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    digest.notify("m", Path("/home/me/r.md"), system="wsl", run=run, which=lambda name: "/mnt/c/x/powershell.exe")
+    [env] = envs
+    assert env["AGENT_REFLECT_TOAST_MESSAGE"] == "m"
+    assert env["AGENT_REFLECT_TOAST_OPEN"] == ""
+
+
+@pytest.mark.parametrize("windows_path,uri", [
+    ("\\\\wsl.localhost\\Ubuntu-24.04\\home\\me\\r.md", "file://wsl.localhost/Ubuntu-24.04/home/me/r.md"),
+    ("\\\\wsl$\\Ubuntu\\home\\me\\r.md", "file://wsl$/Ubuntu/home/me/r.md"),
+    ("C:\\Users\\Ivan Petrov\\r.md", "file:///C:/Users/Ivan%20Petrov/r.md"),
+    ("C:\\Users\\Иван\\#1 100%.md", "file:///C:/Users/%D0%98%D0%B2%D0%B0%D0%BD/%231%20100%25.md"),
+])
+def test_file_uri_of_a_windows_path(windows_path, uri):
+    assert digest._file_uri(windows_path) == uri
 
 
 def test_notify_on_wsl_finds_powershell_off_path(tmp_path, monkeypatch):
