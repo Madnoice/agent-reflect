@@ -269,7 +269,7 @@ lesson path                                           now  this week
 ## Install
 
 ```bash
-git clone https://github.com/vladislavgorbunov-afk/agent-reflect.git ~/git/agent-reflect
+git clone https://github.com/Madnoice/agent-reflect.git ~/git/agent-reflect
 cd ~/git/agent-reflect
 uv sync
 .venv/bin/agent-reflect install
