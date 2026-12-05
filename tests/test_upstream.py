@@ -25,7 +25,7 @@ NOW = datetime(2026, 10, 25, 4, 30, 0, tzinfo=timezone.utc)
 
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
-                          text=True).stdout
+                          encoding="utf-8").stdout
 
 
 def _commit(repo: Path, rel: str, text: str, message: str) -> str:

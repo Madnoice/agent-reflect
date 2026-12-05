@@ -17,7 +17,7 @@ GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM":
 
 
 def _git(*args, cwd):
-    subprocess.run(["git", *args], cwd=cwd, env=GIT_ENV, check=True, capture_output=True, text=True)
+    subprocess.run(["git", *args], cwd=cwd, env=GIT_ENV, check=True, capture_output=True, encoding="utf-8")
 
 
 @pytest.fixture
@@ -140,7 +140,7 @@ def test_no_file_is_no_records(cfg):
 
 def test_a_full_log_keeps_the_first_record_of_every_session_whose_transcript_is_still_there(cfg, tmp_path):
     live = tmp_path / "live.jsonl"
-    live.write_text("{}\n")
+    live.write_text("{}\n", encoding="utf-8")
     _write(cfg, {"session": "live", "transcript": str(live), "root": "/r/1"},
            {"session": "gone", "transcript": str(tmp_path / "gone.jsonl"), "root": "/r/2"},
            {"session": "live", "transcript": str(live), "root": "/r/3"}, "{broken\n")
@@ -160,11 +160,11 @@ def test_the_hook_waits_for_the_lock_the_compaction_holds(tmp_path, repo):
     _, worktree = repo
     hook_dir = tmp_path / "hooks"
     hook_dir.mkdir()
-    with open(hook_dir / session_roots.LOCK_NAME, "a") as held:
+    with open(hook_dir / session_roots.LOCK_NAME, "a", encoding="utf-8") as held:
         lock.acquire(held.fileno(), blocking=True)
         with pytest.raises(subprocess.TimeoutExpired):  # killed while it waits, before it writes
             subprocess.run([sys.executable, session_hook.__file__], input=json.dumps(_payload(worktree)),
-                           text=True, capture_output=True, timeout=2,
+                           encoding="utf-8", capture_output=True, timeout=2,
                            env={**GIT_ENV, "AGENT_REFLECT_GUARD_DIR": str(hook_dir)})
     assert _records(hook_dir) == []
     _start(hook_dir, _payload(worktree))
@@ -174,7 +174,7 @@ def test_the_hook_waits_for_the_lock_the_compaction_holds(tmp_path, repo):
 def test_the_compaction_waits_for_the_lock_the_hook_holds(cfg):
     _write(cfg, {"session": "gone", "transcript": "/nowhere/gone.jsonl", "root": "/r/1"})
     done = []
-    with open(guard.guard_dir(cfg) / session_roots.LOCK_NAME, "a") as held:
+    with open(guard.guard_dir(cfg) / session_roots.LOCK_NAME, "a", encoding="utf-8") as held:
         lock.acquire(held.fileno(), blocking=True)
         worker = threading.Thread(target=lambda: done.append(session_roots.compact(cfg, limit=10)))
         worker.start()

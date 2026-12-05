@@ -35,6 +35,6 @@ def test_the_package_imports_where_fcntl_does_not_exist():
         import agent_reflect.cli, agent_reflect.session_hook, agent_reflect.session_roots, agent_reflect.ledger
         print("imported")
     """)
-    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, encoding="utf-8", timeout=60)
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "imported"

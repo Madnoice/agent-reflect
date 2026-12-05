@@ -31,7 +31,7 @@ def test_cli_second_concurrent_run_exits_zero(cfg, monkeypatch):
         assert held
         assert cli.main(["reflect"]) == 0
     assert not called
-    assert "already running" in (cfg.logs_dir / "reflect.log").read_text()
+    assert "already running" in (cfg.logs_dir / "reflect.log").read_text(encoding="utf-8")
 
 
 def test_backfill_resets_offsets_since_date(cfg, monkeypatch):
@@ -88,7 +88,7 @@ def test_backfill_does_not_count_health_twice(cfg, monkeypatch):
     from agent_reflect import reflect
 
     cfg.claude_settings.parent.mkdir(parents=True, exist_ok=True)
-    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}))
+    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}), encoding="utf-8")
     t = cfg.projects_dir / "-p" / "s1.jsonl"
     hook = {"type": "attachment", "timestamp": "2026-10-10T10:00:00Z", "sessionId": "s1",
             "attachment": {"type": "hook_non_blocking_error", "hookEvent": "Stop", "hookName": "Stop",
@@ -146,15 +146,15 @@ def test_status_prints_counts(cfg, capsys):
 
 def test_rollback_list_and_restore(cfg, capsys):
     target = cfg.repo_dir.parent / "skill.md"
-    target.write_text("new")
+    target.write_text("new", encoding="utf-8")
     saved = cfg.backups_dir / "20261018T043000" / "k" / "skill.md"
     saved.parent.mkdir(parents=True)
-    saved.write_text("old")
-    (saved.parent / "manifest.json").write_text(json.dumps([{"src": str(target), "saved": str(saved)}]))
+    saved.write_text("old", encoding="utf-8")
+    (saved.parent / "manifest.json").write_text(json.dumps([{"src": str(target), "saved": str(saved)}]), encoding="utf-8")
     assert cli.main(["rollback", "--list"]) == 0
     assert capsys.readouterr().out.split() == ["20261018T043000"]
     assert cli.main(["rollback", "20261018T043000"]) == 0
-    assert target.read_text() == "old"
+    assert target.read_text(encoding="utf-8") == "old"
     out = capsys.readouterr().out
     assert "20261018T043000" in out and str(target) in out
     assert cli.main(["rollback", "20990101T000000"]) == 1
@@ -162,15 +162,15 @@ def test_rollback_list_and_restore(cfg, capsys):
 
 def test_rollback_without_id_lists_and_restores_nothing(cfg, capsys):
     target = cfg.repo_dir.parent / "skill.md"
-    target.write_text("new")
+    target.write_text("new", encoding="utf-8")
     saved = cfg.backups_dir / "20261018T043000" / "k" / "skill.md"
     saved.parent.mkdir(parents=True)
-    saved.write_text("old")
-    (saved.parent / "manifest.json").write_text(json.dumps([{"src": str(target), "saved": str(saved)}]))
+    saved.write_text("old", encoding="utf-8")
+    (saved.parent / "manifest.json").write_text(json.dumps([{"src": str(target), "saved": str(saved)}]), encoding="utf-8")
     assert cli.main(["rollback"]) == 2
     captured = capsys.readouterr()
     assert "20261018T043000" in captured.out and "usage" in captured.err
-    assert target.read_text() == "new"
+    assert target.read_text(encoding="utf-8") == "new"
 
 
 @pytest.mark.parametrize("argv", [["rollback", "nope"], ["rollback", ".."], ["rollback", "../backups"],
@@ -183,14 +183,14 @@ def test_rollback_refuses_anything_but_a_run_id(cfg, capsys, argv):
 
 def test_rollback_locked_exits_zero_without_restoring(cfg):
     target = cfg.repo_dir.parent / "skill.md"
-    target.write_text("new")
+    target.write_text("new", encoding="utf-8")
     saved = cfg.backups_dir / "20261018T043000" / "k" / "skill.md"
     saved.parent.mkdir(parents=True)
-    saved.write_text("old")
-    (saved.parent / "manifest.json").write_text(json.dumps([{"src": str(target), "saved": str(saved)}]))
+    saved.write_text("old", encoding="utf-8")
+    (saved.parent / "manifest.json").write_text(json.dumps([{"src": str(target), "saved": str(saved)}]), encoding="utf-8")
     with run_lock(cfg.lock_file):
         assert cli.main(["rollback", "20261018T043000"]) == 0
-    assert target.read_text() == "new"
+    assert target.read_text(encoding="utf-8") == "new"
 
 
 def test_consolidate_writes_digest_and_notifies(cfg, monkeypatch, dubai):
@@ -274,7 +274,7 @@ def test_digest_is_written_without_a_chart_the_journal_cannot_draw(cfg, monkeypa
     (path,) = cfg.digests_dir.glob("*.md")
     text = path.read_text(encoding="utf-8")
     assert "## 🛠 Перенесено в скиллы · 1" in text and "Неделя" not in text
-    assert "week chart not drawn" in (cfg.logs_dir / "consolidate.log").read_text()
+    assert "week chart not drawn" in (cfg.logs_dir / "consolidate.log").read_text(encoding="utf-8")
 
 
 def test_digest_is_written_without_a_chart_that_fails_to_draw(cfg, monkeypatch):
@@ -291,7 +291,7 @@ def test_digest_is_written_without_a_chart_that_fails_to_draw(cfg, monkeypatch):
     (path,) = cfg.digests_dir.glob("*.md")
     text = path.read_text(encoding="utf-8")
     assert "## 🛠 Перенесено в скиллы · 1" in text and "Неделя" not in text
-    log = (cfg.logs_dir / "consolidate.log").read_text()
+    log = (cfg.logs_dir / "consolidate.log").read_text(encoding="utf-8")
     assert "week chart not drawn" in log and "NoneType" in log and "abcdef123456" not in log
 
 
@@ -335,7 +335,7 @@ def test_digest_is_written_without_a_memory_map_that_fails_to_draw(cfg, monkeypa
     text = path.read_text(encoding="utf-8")
     assert "## 🛠 Перенесено в скиллы · 1" in text and "## 📊 Неделя" in text
     assert "## 🧠" not in text
-    log = (cfg.logs_dir / "consolidate.log").read_text()
+    log = (cfg.logs_dir / "consolidate.log").read_text(encoding="utf-8")
     assert "memory map not drawn" in log and "abcdef123456" not in log
 
 
@@ -383,7 +383,7 @@ def test_crash_is_recorded_and_notifies_after_three(cfg, monkeypatch):
     assert state.events[-1]["kind"] == "run_crashed"
     assert "abcdef123456" not in state.events[-1]["error"]
     assert len(sent) == 1 and "3 раз подряд" in sent[0]
-    assert "RuntimeError" in (cfg.logs_dir / "reflect.log").read_text()
+    assert "RuntimeError" in (cfg.logs_dir / "reflect.log").read_text(encoding="utf-8")
 
 
 def test_keyboard_interrupt_still_saves_state_and_reraises(cfg, monkeypatch):
@@ -426,7 +426,7 @@ def test_traceback_in_log_is_scrubbed(cfg, monkeypatch):
     monkeypatch.setattr(cli.reflect, "run", boom)
     monkeypatch.setattr(cli.digest, "notify", lambda *a, **k: None)
     cli.main(["reflect"])
-    assert "hunter2hunter2" not in (cfg.logs_dir / "reflect.log").read_text()
+    assert "hunter2hunter2" not in (cfg.logs_dir / "reflect.log").read_text(encoding="utf-8")
 
 
 def test_consolidate_crashes_use_their_own_counter(cfg, monkeypatch):
@@ -450,12 +450,12 @@ def test_consolidate_crashes_use_their_own_counter(cfg, monkeypatch):
 
 def test_corrupt_state_notifies_and_is_left_untouched(cfg, monkeypatch):
     cfg.state_file.parent.mkdir(parents=True)
-    cfg.state_file.write_text("{not json")
+    cfg.state_file.write_text("{not json", encoding="utf-8")
     called, sent = [], []
     monkeypatch.setattr(cli.reflect, "run", lambda *a, **k: called.append(1) or {})
     monkeypatch.setattr(cli.digest, "notify", lambda m, p=None, **k: sent.append(m))
     assert cli.main(["reflect"]) == 1
-    assert cfg.state_file.read_text() == "{not json"
+    assert cfg.state_file.read_text(encoding="utf-8") == "{not json"
     assert not called
     assert sent == ["agent-reflect: файл состояния не читается, см. logs/reflect.log"]
 
@@ -569,7 +569,7 @@ def test_aborted_consolidate_counts_as_failure_and_names_the_reason(cfg, monkeyp
     assert not cfg.digests_dir.exists()
     assert len(sent) == 1 and sent[0].startswith("agent-reflect: consolidate падает 3")
     assert "claude timed out after 600s" in sent[0]
-    assert "claude timed out" in (cfg.logs_dir / "consolidate.log").read_text()
+    assert "claude timed out" in (cfg.logs_dir / "consolidate.log").read_text(encoding="utf-8")
 
 
 def test_run_error_events_go_to_the_log_one_line_each(cfg, monkeypatch):
@@ -582,7 +582,7 @@ def test_run_error_events_go_to_the_log_one_line_each(cfg, monkeypatch):
 
     monkeypatch.setattr(cli.reflect, "run", fake_run)
     assert cli.main(["reflect"]) == 0
-    lines = (cfg.logs_dir / "reflect.log").read_text().splitlines()
+    lines = (cfg.logs_dir / "reflect.log").read_text(encoding="utf-8").splitlines()
     errors = [ln for ln in lines if "llm_error" in ln]
     assert len(errors) == 1 and "boom" in errors[0] and "second line" in errors[0]
     assert "abcdef123456" not in errors[0]
@@ -601,7 +601,7 @@ def test_consolidate_error_events_are_logged_even_after_events_are_cleared(cfg, 
     monkeypatch.setattr(cli.consolidate, "run", fake_run)
     monkeypatch.setattr(cli.digest, "notify", lambda *a, **k: None)
     assert cli.main(["consolidate", "--force"]) == 0
-    assert "git_failed" in (cfg.logs_dir / "consolidate.log").read_text()
+    assert "git_failed" in (cfg.logs_dir / "consolidate.log").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("argv,module", [(["reflect", "--dry-run"], "reflect"),
@@ -706,7 +706,7 @@ def _of_type(cfg, kind):
 
 
 def _done_line(cfg, cmd):
-    return next(ln for ln in (cfg.logs_dir / f"{cmd}.log").read_text().splitlines() if f"{cmd} done" in ln)
+    return next(ln for ln in (cfg.logs_dir / f"{cmd}.log").read_text(encoding="utf-8").splitlines() if f"{cmd} done" in ln)
 
 
 def test_reflect_command_appends_run_verdicts_and_events(cfg, monkeypatch):
@@ -808,7 +808,7 @@ def test_the_first_journal_write_does_not_count_this_run_twice(cfg, monkeypatch)
     cfg.logs_dir.mkdir(parents=True)
     (cfg.logs_dir / "reflect.log").write_text(
         '2026-10-22 03:31:43,154 INFO reflect done: {"segments_seen": 1, "llm_calls": 0, "errors": 0, '
-        '"outcomes": {}}\n')
+        '"outcomes": {}}\n', encoding="utf-8")
     monkeypatch.setattr(cli, "_now", lambda: RUN_AT)
     monkeypatch.setattr(cli.reflect, "run", lambda c, state, **k: _result())
     assert cli.main(["reflect"]) == 0
@@ -951,7 +951,7 @@ def test_journal_write_failure_does_not_fail_the_run(cfg, monkeypatch):
     (event,) = [e for e in state.events if e["kind"] == "journal_failed"]
     assert "disk full" in event["error"] and "abcdef123456" not in event["error"]
     assert state.consecutive_failures == 0
-    text = (cfg.logs_dir / "reflect.log").read_text()
+    text = (cfg.logs_dir / "reflect.log").read_text(encoding="utf-8")
     assert "disk full" in text and "abcdef123456" not in text and "reflect done" in text
 
 
@@ -970,7 +970,7 @@ def test_a_bug_in_the_journal_does_not_fail_the_run(cfg, monkeypatch, broken):
     (event,) = [e for e in state.events if e["kind"] == "journal_failed"]
     assert "unsupported operand" in event["error"] and "abcdef123456" not in event["error"]
     assert state.consecutive_failures == 0
-    text = (cfg.logs_dir / "reflect.log").read_text()
+    text = (cfg.logs_dir / "reflect.log").read_text(encoding="utf-8")
     assert "journal not written" in text and "abcdef123456" not in text and "reflect done" in text
 
 
@@ -984,7 +984,7 @@ def test_journal_that_cannot_be_encoded_does_not_fail_the_run(cfg, monkeypatch):
     assert [e["kind"] for e in state.events] == ["journal_failed"]
     assert state.consecutive_failures == 0
     assert not cfg.journal_file.exists() and not list(cfg.state_dir.glob("journal.jsonl.*"))
-    assert "reflect done" in (cfg.logs_dir / "reflect.log").read_text()
+    assert "reflect done" in (cfg.logs_dir / "reflect.log").read_text(encoding="utf-8")
 
 
 def test_journal_encode_error_is_caught_wherever_it_is_raised(cfg, monkeypatch):
@@ -1073,5 +1073,5 @@ def test_a_broken_report_never_fails_the_run(cfg, monkeypatch, dubai):
     monkeypatch.setattr(cli.recent, "render", bug)
     assert cli.main(["reflect"]) == 0
     assert not sent and len(_of_type(cfg, "run")) == 1
-    log = (cfg.logs_dir / "reflect.log").read_text()
+    log = (cfg.logs_dir / "reflect.log").read_text(encoding="utf-8")
     assert "night report not written" in log and "abcdef123456" not in log

@@ -66,4 +66,8 @@ jobs:
           version: "0.13.3"
           enable-cache: false
       - name: Tests
+        # a text file or pipe opened without encoding= fails the suite (pyproject: error::EncodingWarning):
+        # the runner's cp1252 and a Russian Windows' cp1251 differ, and a test passing on one fails on the other
+        env:
+          PYTHONWARNDEFAULTENCODING: "1"
         run: uv run --locked pytest -q

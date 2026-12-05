@@ -24,7 +24,7 @@ def test_resolve_main_repo_from_worktree(tmp_path):
     _git(repo, "init", "-q")
     _git(repo, "config", "user.name", "t")
     _git(repo, "config", "user.email", "t@example.com")
-    (repo / "a.txt").write_text("a")
+    (repo / "a.txt").write_text("a", encoding="utf-8")
     _git(repo, "add", "a.txt")
     _git(repo, "commit", "-q", "-m", "init")
     worktree = repo / ".claude" / "worktrees" / "wt"

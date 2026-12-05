@@ -57,7 +57,7 @@ def test_roundtrip_preserves_lessons(tmp_path):
 def test_save_is_atomic(tmp_path, monkeypatch):
     p = tmp_path / "state.json"
     save_state(State(installed_at="old"), p)
-    before = p.read_text()
+    before = p.read_text(encoding="utf-8")
 
     def boom(*a, **k):
         raise OSError("boom")
@@ -67,7 +67,7 @@ def test_save_is_atomic(tmp_path, monkeypatch):
         save_state(State(installed_at="new"), p)
     except OSError:
         pass
-    assert p.read_text() == before
+    assert p.read_text(encoding="utf-8") == before
 
 
 def test_run_lock_excludes_second_holder(tmp_path):

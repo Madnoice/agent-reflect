@@ -699,7 +699,7 @@ def test_the_night_counts_an_error_trigger_when_no_lesson_has_a_command_trigger(
 
     cfg = Config.under(tmp_path)
     cfg.claude_settings.parent.mkdir(parents=True, exist_ok=True)
-    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}))
+    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}), encoding="utf-8")
     root = _git_repo(tmp_path / "work" / "alpha")
     failed = {**tool_use(str(root), 1, "toolu_1", "git push")}
     failed.update(type="user", uuid="u1", message={"role": "user", "content": [
@@ -839,7 +839,7 @@ def test_on_windows_the_after_hook_quits_at_once_while_no_rule_is_over_an_error(
 
     def hook(windows: bool) -> str:
         monkeypatch.setattr(guard_hook, "WINDOWS", windows)
-        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(payload.encode("utf-8"))))
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(payload.encode("utf-8")), encoding="utf-8"))
         assert guard_hook.main() == 0
         return capsys.readouterr().out
 

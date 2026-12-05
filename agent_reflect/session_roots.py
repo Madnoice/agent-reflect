@@ -65,7 +65,7 @@ def compact(cfg: Config, limit: int | None = None, exists=os.path.exists) -> boo
     try:
         if path.stat().st_size <= limit:
             return False
-        with open(path.with_name(LOCK_NAME), "a") as held:
+        with open(path.with_name(LOCK_NAME), "a", encoding="utf-8") as held:
             lock.acquire(held.fileno(), blocking=True)
             text = path.read_text(encoding="utf-8", errors="replace")
             kept, seen = [], set()

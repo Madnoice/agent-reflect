@@ -48,7 +48,7 @@ class Calls:
 def env(tmp_path, monkeypatch):
     cfg = Config.under(tmp_path)
     cfg.claude_settings.parent.mkdir(parents=True, exist_ok=True)
-    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}))
+    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}), encoding="utf-8")
     root = tmp_path / "proj"
     root.mkdir()
     monkeypatch.setattr(reflect, "resolve_project_root", lambda cwd: root if cwd else None)
@@ -121,7 +121,7 @@ def test_llm_error_does_not_advance_offset_and_stops_after_three(env):
 
 
 def test_autodream_enabled_aborts_without_writes(env):
-    env.cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": True}))
+    env.cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": True}), encoding="utf-8")
     p = env.add("a", _signal_entries())
     llm = Calls()
     run(env.cfg, env.state, now=NOW, llm=llm)
@@ -281,7 +281,7 @@ def test_index_line_deleted_by_user_rejects_lesson_and_syncs_cursor(env):
     run(env.cfg, env.state, now=NOW, llm=Calls())
     assert lesson.status == "rejected" and not (memory / lesson.file).exists()
     assert env.state.rejected_cues[str(env.root)] == ["ситуация aaaa0001"]
-    assert "mine.md" in mdc.read_text() and lesson.file not in mdc.read_text()
+    assert "mine.md" in mdc.read_text(encoding="utf-8") and lesson.file not in mdc.read_text(encoding="utf-8")
 
 
 def test_user_lines_past_the_limit_push_auto_lines_out(env):
@@ -295,7 +295,7 @@ def test_user_lines_past_the_limit_push_auto_lines_out(env):
     run(cfg, env.state, now=NOW, llm=Calls())
     text = (memory / "MEMORY.md").read_text(encoding="utf-8")
     assert lesson.status == "staged" and lesson.file not in text and len(text.splitlines()) == 10
-    assert lesson.file not in mdc.read_text() and "u7.md" in mdc.read_text()
+    assert lesson.file not in mdc.read_text(encoding="utf-8") and "u7.md" in mdc.read_text(encoding="utf-8")
 
 
 def test_reflect_calls_the_model_at_medium_effort(env):
@@ -496,7 +496,7 @@ def test_a_dry_run_has_no_verdicts_and_still_counts(env):
 
 
 def test_an_aborted_run_still_returns_the_new_keys(env):
-    env.cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": True}))
+    env.cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": True}), encoding="utf-8")
     result = run(env.cfg, env.state, now=NOW, llm=Calls())
     assert result["verdicts"] == [] and result["no_signals"] == 0 and result["deferred"] == 0
 
@@ -695,7 +695,7 @@ def test_old_state_without_the_baseline_flag_loads(tmp_path):
     from agent_reflect.ledger import load_state
 
     path = tmp_path / "state.json"
-    path.write_text(json.dumps({"installed_at": "2026-10-01T00:00:00Z", "sessions": {}}))
+    path.write_text(json.dumps({"installed_at": "2026-10-01T00:00:00Z", "sessions": {}}), encoding="utf-8")
     assert load_state(path).subagent_baseline_done is False
 
 
@@ -904,7 +904,7 @@ def test_old_state_without_health_loads(tmp_path):
     from agent_reflect.ledger import load_state
 
     path = tmp_path / "state.json"
-    path.write_text(json.dumps({"installed_at": "2026-10-01T00:00:00Z"}))
+    path.write_text(json.dumps({"installed_at": "2026-10-01T00:00:00Z"}), encoding="utf-8")
     state = load_state(path)
     assert state.health == {} and state.health_offsets == {}
 
@@ -948,7 +948,7 @@ def test_a_subagent_lesson_is_at_most_medium_and_staged(env):
     (lesson,) = env.state.lessons.values()
     assert lesson.confidence == "medium" and lesson.status == "staged"
     index = memory_dir_for(env.cfg.projects_dir, env.root) / "MEMORY.md"
-    assert not index.exists() or lesson.file not in index.read_text()
+    assert not index.exists() or lesson.file not in index.read_text(encoding="utf-8")
 
 
 def test_prompt_says_the_task_text_is_no_evidence(env):
@@ -1024,7 +1024,7 @@ def test_a_fresh_install_starts_counting_reads_on_the_next_run(tmp_path):
     from agent_reflect.ledger import load_state
 
     path = tmp_path / "state.json"
-    path.write_text(json.dumps({"installed_at": "2026-10-01T00:00:00Z"}))
+    path.write_text(json.dumps({"installed_at": "2026-10-01T00:00:00Z"}), encoding="utf-8")
     assert load_state(path).reads_since is None
 
 

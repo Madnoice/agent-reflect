@@ -48,7 +48,7 @@ def test_argv_isolation_flags(tmp_path):
 def test_isolation_settings_disable_hooks(tmp_path):
     cfg = Config.under(tmp_path)
     ensure_isolation_files(cfg)
-    assert json.loads(cfg.isolation_settings.read_text()) == {"disableAllHooks": True,
+    assert json.loads(cfg.isolation_settings.read_text(encoding="utf-8")) == {"disableAllHooks": True,
                                                               "autoMemoryEnabled": False}
     assert cfg.sandbox_dir.is_dir()
 

@@ -13,7 +13,7 @@ def system(platform: str = sys.platform, proc_version: Path = Path("/proc/versio
     if platform == "win32":
         return "windows"
     try:
-        if "microsoft" in proc_version.read_text(errors="replace").lower():
+        if "microsoft" in proc_version.read_text(encoding="utf-8", errors="replace").lower():
             return "wsl"
     except OSError:
         pass

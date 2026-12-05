@@ -88,7 +88,7 @@ def main() -> int:
         os.makedirs(hook_dir, exist_ok=True)
         record = {"session": session, "transcript": transcript, "cwd": cwd, "root": root,
                   "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-        with open(os.path.join(hook_dir, LOCK_NAME), "a") as lock:
+        with open(os.path.join(hook_dir, LOCK_NAME), "a", encoding="utf-8") as lock:
             wait_for_lock(lock.fileno())
             with open(os.path.join(hook_dir, ROOTS_NAME), "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(record, ensure_ascii=False) + "\n")

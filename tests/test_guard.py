@@ -191,7 +191,7 @@ def test_install_and_uninstall_find_our_args_entries(cfg):
     mine = {"matcher": "^Bash$", "hooks": [{"type": "command", "command": "py", "args": ["-3", "mine.py"]}]}
     by_hand = {"matcher": "^Bash$", "hooks": [{"type": "command", "command": r"C:\Python\python.exe",
                                                "args": [r"D:\AI\agent-reflect\agent_reflect\guard_hook.py"]}]}
-    cfg.claude_settings.write_text(json.dumps({"hooks": {"PreToolUse": [mine, by_hand]}}))
+    cfg.claude_settings.write_text(json.dumps({"hooks": {"PreToolUse": [mine, by_hand]}}), encoding="utf-8")
     assert guard.install_hook(cfg, system="windows") is True and guard.install_hook(cfg, system="windows") is False
     hooks = _settings(cfg)["hooks"]
     assert hooks["PreToolUse"][0] == mine and len(hooks["PreToolUse"]) == 2  # the one by hand was ours: replaced
@@ -219,7 +219,7 @@ def test_other_systems_keep_the_shell_command(cfg, system):
 def test_the_hook_goes_into_settings_beside_the_users_own_and_comes_out_alone(cfg):
     cfg.claude_settings.parent.mkdir(parents=True)
     mine = {"matcher": "^(AskUserQuestion)$", "hooks": [{"type": "command", "command": "python3 nani.py"}]}
-    cfg.claude_settings.write_text(json.dumps({"env": {"A": "1"}, "hooks": {"PreToolUse": [mine], "Stop": []}}))
+    cfg.claude_settings.write_text(json.dumps({"env": {"A": "1"}, "hooks": {"PreToolUse": [mine], "Stop": []}}), encoding="utf-8")
     assert guard.install_hook(cfg) is True and guard.install_hook(cfg) is False
     entries = _settings(cfg)["hooks"]["PreToolUse"]
     assert entries[0] == mine and entries[1]["matcher"] == guard.HOOK_MATCHER
@@ -238,7 +238,7 @@ def test_settings_without_hooks_get_them_and_lose_them_again(cfg):
 def test_the_session_start_hook_goes_in_beside_the_users_own_and_comes_out_alone(cfg):
     cfg.claude_settings.parent.mkdir(parents=True)
     mine = {"hooks": [{"type": "command", "command": "afplay start.aiff"}]}
-    cfg.claude_settings.write_text(json.dumps({"hooks": {"SessionStart": [mine]}}))
+    cfg.claude_settings.write_text(json.dumps({"hooks": {"SessionStart": [mine]}}), encoding="utf-8")
     assert guard.install_hook(cfg) is True and guard.install_hook(cfg) is False
     entries = _settings(cfg)["hooks"]["SessionStart"]
     assert entries[0] == mine and "matcher" not in entries[1]  # every start: a new session, a resume, a /clear

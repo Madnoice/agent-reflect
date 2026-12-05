@@ -49,7 +49,7 @@ def env(tmp_path, monkeypatch):
     cfg = replace(Config.under(tmp_path), repos={})
     monkeypatch.setattr(Config, "default", classmethod(lambda cls: cfg))
     cfg.claude_settings.parent.mkdir(parents=True)
-    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}))
+    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}), encoding="utf-8")
     skill = cfg.personal_skills_dir / "alpha" / "SKILL.md"
     skill.parent.mkdir(parents=True)
     skill.write_text(SKILL, encoding="utf-8")
@@ -149,7 +149,7 @@ def test_memory_archives_are_pruned_to_the_four_newest(env):
     old = ["20260920T043000", "20260927T043000", "20261004T043000", "20261011T043000", "20261018T043000"]
     for run_id in old:
         (root / run_id / "slug").mkdir(parents=True)
-        (root / run_id / "slug" / "manifest.json").write_text("{}")
+        (root / run_id / "slug" / "manifest.json").write_text("{}", encoding="utf-8")
     skill_backup = env.cfg.backups_dir / "20260920T043000"
     skill_backup.mkdir()  # skill backups are not memory archives and stay
     gone = _lesson(env, "aaaa0001")
@@ -163,7 +163,7 @@ def test_archive_failure_aborts_before_any_change(env):
     gone = _lesson(env, "aaaa0001")
     _fill(env, 3)
     env.cfg.backups_dir.mkdir(parents=True)
-    (env.cfg.backups_dir / "memory").write_text("not a directory")
+    (env.cfg.backups_dir / "memory").write_text("not a directory", encoding="utf-8")
     summary = _run(env, {**EMPTY_PLAN, "removals": [{"lesson_id": gone.id, "reason": "r"}]})
     assert set(summary) == {"aborted"}
     assert gone.status == "live" and (env.memory / gone.file).exists()

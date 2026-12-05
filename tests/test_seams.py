@@ -88,7 +88,7 @@ class Llm:
 def cfg(tmp_path) -> Config:
     c = Config.under(tmp_path)
     c.claude_settings.parent.mkdir(parents=True, exist_ok=True)
-    c.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}))
+    c.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}), encoding="utf-8")
     return c
 
 
@@ -183,7 +183,7 @@ def test_reflect_lesson_is_promoted_by_consolidate_and_shown_in_the_digest(cfg, 
     assert result["outcomes"]["new_live"] == 1
     (lesson,) = state.lessons.values()
     memory = memory_dir_for(cfg.projects_dir, root)
-    assert (memory / lesson.file).is_file() and lesson.file in (memory / "MEMORY.md").read_text()
+    assert (memory / lesson.file).is_file() and lesson.file in (memory / "MEMORY.md").read_text(encoding="utf-8")
 
     # one session is not enough for a skill: the same mistake comes back in another one
     later = datetime(2026, 10, 25, 4, 30, tzinfo=timezone.utc)
