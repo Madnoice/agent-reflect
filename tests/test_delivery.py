@@ -253,7 +253,7 @@ def test_the_hook_is_wired_for_shell_commands_and_file_edits_and_an_old_entry_is
     cfg.claude_settings.write_text(json.dumps({"hooks": {"PreToolUse": [old]}}), encoding="utf-8")
     assert guard.install_hook(cfg) is True
     (entry,) = json.loads(cfg.claude_settings.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
-    assert entry["matcher"] == "^(Bash|Edit|Write|NotebookEdit)$"
+    assert entry["matcher"] == "^(Bash|PowerShell|Edit|Write|NotebookEdit)$"
     assert guard.install_hook(cfg) is False
 
 

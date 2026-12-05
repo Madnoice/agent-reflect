@@ -194,6 +194,25 @@ def test_the_hook_shows_the_lesson_after_a_failure_whose_error_matches(tmp_path)
     assert [json.loads(line)["on"] for line in fires] == ["error"]
 
 
+def test_the_hook_shows_the_lesson_after_a_failed_powershell_command(tmp_path):
+    """Claude Code for Windows runs PowerShell beside Bash: its failures teach the same."""
+    payload = {"session_id": "s1", "transcript_path": TRANSCRIPT, "cwd": "/x", "hook_event_name": "PostToolUseFailure",
+               "tool_name": "PowerShell", "tool_input": {"command": "git push"}, "error": REJECTED}
+    proc, fires = _hook(tmp_path, payload, ERROR_RULES)
+    assert json.loads(proc.stdout)["hookSpecificOutput"]["hookEventName"] == "PostToolUseFailure"
+    assert [json.loads(line)["on"] for line in fires] == ["error"]
+
+
+def test_what_get_content_prints_is_no_failure_of_its_own(tmp_path):
+    from agent_reflect import transcript
+
+    for command in ("Get-Content notes.md", "get-content notes.md", "gc x.log", "Select-String -Path x.log err"):
+        assert guard_hook.reads_files(command) and transcript._reads_files(command), command
+    proc, fires = _hook(tmp_path, {**_after_success("Get-Content push.log", REJECTED + "\nExit code 1"),
+                                   "tool_name": "PowerShell"}, ERROR_RULES)
+    assert (proc.stdout, fires) == ("", [])
+
+
 def _after_success(command, stderr):
     return {"session_id": "s1", "transcript_path": TRANSCRIPT, "cwd": "/x", "hook_event_name": "PostToolUse",
             "tool_name": "Bash", "tool_input": {"command": command},
@@ -240,7 +259,7 @@ def test_the_hook_goes_in_after_bash_and_after_a_failed_bash_and_comes_out_of_bo
     assert sorted(hooks) == ["PostToolUse", "PostToolUseFailure", "PreToolUse", "SessionStart"]
     for event in ("PostToolUse", "PostToolUseFailure"):
         (entry,) = hooks[event]
-        assert entry["matcher"] == "^Bash$" and guard.HOOK_MARK in entry["hooks"][0]["command"]
+        assert entry["matcher"] == "^(Bash|PowerShell)$" and guard.HOOK_MARK in json.dumps(entry["hooks"][0])
     assert guard.uninstall_hook(cfg) is True and guard.uninstall_hook(cfg) is False
     assert json.loads(cfg.claude_settings.read_text(encoding="utf-8")) == {}
 

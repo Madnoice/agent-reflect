@@ -90,6 +90,11 @@ def test_the_hook_says_nothing_when_no_rule_of_the_project_matches(tmp_path, pay
     assert (proc.returncode, proc.stdout, fires) == (0, "", [])
 
 
+def test_the_hook_shows_the_lesson_beside_a_matching_powershell_command(tmp_path):
+    proc, fires = _hook(tmp_path, _payload("echo =====", tool="PowerShell"), RULES)
+    assert "additionalContext" in proc.stdout and len(fires) == 1
+
+
 def test_the_hook_knows_the_project_by_its_cwd_too(tmp_path):
     proc, _ = _hook(tmp_path, _payload("echo =====", transcript="", cwd=PROJECT + "/lib"), RULES)
     assert "additionalContext" in proc.stdout

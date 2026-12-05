@@ -32,7 +32,9 @@ _SILENT_RE = re.compile(
     re.MULTILINE,
 )
 # Commands that print files or history: what they show is content, not their own failure.
-_READERS = frozenset({"cat", "head", "tail", "less", "grep", "rg"})
+# The last five are PowerShell's (Claude Code for Windows), whose names go in any case: words are casefolded.
+_READERS = frozenset({"cat", "head", "tail", "less", "grep", "rg",
+                      "get-content", "gc", "type", "select-string", "sls"})
 _GIT_READERS = frozenset({"diff", "show", "log"})
 # Commands that only look around: between a failing streak and its fix they neither end
 # the streak nor count as the fix, and their output (a cat of .env, say) is never shown.
@@ -347,7 +349,7 @@ def _first_word_in(command: str, plain: frozenset, git: frozenset) -> bool:
     if not words:
         return False
     first, rest = words[0], words[1:]
-    if first in plain:
+    if first.casefold() in plain:
         return True
     if first == "sed":
         return rest[:1] == ["-n"]

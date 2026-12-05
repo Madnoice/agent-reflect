@@ -75,6 +75,9 @@ def test_on_windows_a_memory_file_is_known_by_backslashes_git_bash_paths_and_any
         (memory, "feedback_a.md")]
     seen = matcher.files("Bash", {"command": "cat /c/Users/u/.claude/projects/D--AI/memory/feedback_a.md"})
     assert seen == [(memory, "feedback_a.md")]
+    command = r"Get-Content C:\Users\u\.claude\notes\feedback_x.md"
+    assert matcher.files("PowerShell", {"command": command}) == [(PureWindowsPath(r"C:\Users\u\.claude\notes"),
+                                                                  "feedback_x.md")]
     posix = memory_reads.Matcher(cfg, windows=False)
     assert posix.files("Read", {"file_path": r"C:\Users\u\.claude\projects\D--AI\memory\feedback_a.md"}) == []
 

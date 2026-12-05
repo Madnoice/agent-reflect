@@ -24,7 +24,7 @@ WINDOW_DAYS = 30
 NOTES = "notes"
 _INDEXES = frozenset({"MEMORY.md", "CLAUDE.md"})
 _LESSON_PREFIX = "auto_"
-_MENTION_TOOLS = ("Bash", "Grep")
+_MENTION_TOOLS = ("Bash", "Grep", "PowerShell")
 # A file name in a shell command: no quote, separator, glob or variable in it, and nothing
 # that continues the name after `.md` (reference.md.bak is no read of reference.md).
 _NAME = r"(?P<name>[^/\s\"'`\\|;&<>()*?\[\]{}$]+\.md)(?![\w.-])"

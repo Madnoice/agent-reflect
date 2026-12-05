@@ -33,10 +33,10 @@ FIRE_TIMES_MAX = 20
 TRIGGER_MAX = 200
 HOOK_MARK = "agent_reflect/guard_hook.py"  # what tells our entry in settings.json from the user's
 SESSION_HOOK_MARK = "agent_reflect/session_hook.py"
-HOOK_MATCHER = "^(Bash|Edit|Write|NotebookEdit)$"
+HOOK_MATCHER = "^(Bash|PowerShell|Edit|Write|NotebookEdit)$"
 # after a shell command: what it printed is matched against the error triggers
 AFTER_EVENTS = ("PostToolUse", "PostToolUseFailure")
-AFTER_MATCHER = "^Bash$"
+AFTER_MATCHER = "^(Bash|PowerShell)$"
 ON = ("command", "path", "error")
 USER_PREFIX = "user:"  # the id of a rule the user added by hand, in the rules file and the fires log
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
