@@ -175,7 +175,7 @@ def test_apply_crash_is_isolated_and_advances(env, monkeypatch):
 def test_prompt_uses_fresh_index_and_new_lessons(env):
     memory = memory_dir_for(env.cfg.projects_dir, env.root)
     memory.mkdir(parents=True)
-    (memory / "MEMORY.md").write_text("# Index\n- [x.md](x.md) — MARKER-HOOK\n")
+    (memory / "MEMORY.md").write_text("# Index\n- [x.md](x.md) — MARKER-HOOK\n", encoding="utf-8")
     env.add("a", _signal_entries("a"), age=40000)
     env.add("b", _signal_entries("b"), age=39000)
     new = {"verdict": "NEW", "notes": "n", "title": "T", "hook": "hook", "cue": "UNIQUE-CUE-XYZ",

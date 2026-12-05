@@ -121,9 +121,9 @@ def test_the_hook_goes_into_a_linked_settings_file_without_replacing_the_link(wo
     assert guard.install_hook(world.cfg) is True
     assert world.cfg.claude_settings.is_symlink()
     assert "PreToolUse" in json.loads(real.read_text(encoding="utf-8"))["hooks"]
-    assert real.stat().st_mode & 0o777 == 0o644
+    assert os.name == "nt" or real.stat().st_mode & 0o777 == 0o644  # Windows keeps no rwx bits
     assert guard.uninstall_hook(world.cfg) is True
-    assert world.cfg.claude_settings.is_symlink() and real.stat().st_mode & 0o777 == 0o644
+    assert world.cfg.claude_settings.is_symlink() and (os.name == "nt" or real.stat().st_mode & 0o777 == 0o644)
 
 
 # -- 4. a heredoc's body is no command at night either ----------------------------------
@@ -149,6 +149,7 @@ def test_a_failing_command_whose_heredoc_names_the_trigger_is_no_repeat(world, t
 # -- 5. a rule's project is stored the way sessions name it -----------------------------
 
 
+@pytest.mark.skipif(os.name == "nt", reason="a POSIX project path is no absolute path on Windows")
 def test_a_rules_project_loses_its_trailing_slash_and_a_relative_one_is_made_absolute(cli, tmp_path, monkeypatch):
     assert main(["guard", "add", "fmt", r"\bdart\s+format\b", "--text", "t", "--project", PROJECT + "/"]) == 0
     monkeypatch.chdir(tmp_path)

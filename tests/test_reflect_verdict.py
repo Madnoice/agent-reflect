@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import re
+import sys
 from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -482,6 +483,7 @@ def test_unreadable_index_fails_the_write_and_keeps_lesson_staged(env):
     assert _kinds(env) == ["memory_write_failed", "lesson_new"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a read-only folder (chmod 0o555) still takes writes on Windows")
 def test_failed_repeat_write_keeps_old_lesson_and_hash(env):
     _apply(env, _new(confidence="medium"))
     lesson = _only_lesson(env)

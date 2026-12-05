@@ -12,6 +12,9 @@ from agent_reflect.config import Config
 from agent_reflect.ledger import load_state
 
 
+POSIX_SCHEDULERS = pytest.mark.skipif(os.name == "nt", reason="launchd and systemd: a uid and POSIX paths")
+
+
 class FakeRun:
     def __init__(self):
         self.calls = []
@@ -37,6 +40,7 @@ def test_plist_contents(tmp_path):
         assert d["StandardErrorPath"].startswith(str(cfg.logs_dir))
 
 
+@POSIX_SCHEDULERS
 def test_install_bootstraps_both_and_snapshots(tmp_path):
     cfg = Config.under(tmp_path)
     t = cfg.projects_dir / "-proj" / "s1.jsonl"
@@ -57,6 +61,7 @@ def test_install_bootstraps_both_and_snapshots(tmp_path):
     assert state.sessions[str(t)]["offset"] == t.stat().st_size
 
 
+@POSIX_SCHEDULERS
 def test_uninstall_boots_out_and_removes(tmp_path):
     cfg = Config.under(tmp_path)
     run = FakeRun()
@@ -80,6 +85,7 @@ def test_reflect_runs_nightly_and_consolidate_daily_at_0430(tmp_path):
 
 # Linux and WSL: systemd user units instead of launchd agents.
 
+@POSIX_SCHEDULERS
 def test_units_run_the_venv_command_on_the_same_schedule(tmp_path):
     cfg = Config.under(tmp_path)
     for cmd, at in (("reflect", "03:30"), ("consolidate", "04:30")):
@@ -100,6 +106,7 @@ def test_units_run_the_venv_command_on_the_same_schedule(tmp_path):
         assert "WantedBy=timers.target" in timer
 
 
+@POSIX_SCHEDULERS
 def test_units_quote_and_escape_paths_with_spaces_percent_and_dollar(tmp_path):
     cfg = Config.under(tmp_path / 'Ivan Petrov 100% "a\\b" $x')
     service = inst.unit_files(cfg, "reflect", environ={})["agent-reflect-reflect.service"]
@@ -116,6 +123,7 @@ def test_units_quote_and_escape_paths_with_spaces_percent_and_dollar(tmp_path):
     assert "100%%" in lines["ExecStart"] and " $x/" in lines["ExecStart"] and '\\"a\\\\b\\"' in lines["ExecStart"]
 
 
+@POSIX_SCHEDULERS
 @pytest.mark.parametrize("folder", ["o'brien", 'say "hi"', "back\\slash"])
 def test_install_refuses_a_path_systemd_cannot_start_before_writing_anything(tmp_path, folder):
     cfg = Config.under(tmp_path / folder)
@@ -133,6 +141,7 @@ def test_units_carry_the_locale_of_the_shell_that_installed_them(tmp_path):
     assert "LC_ALL" not in service and "TERM" not in service  # an empty variable or any other stays out
 
 
+@POSIX_SCHEDULERS
 def test_install_on_linux_writes_units_and_enables_the_timers(tmp_path):
     cfg = Config.under(tmp_path)
     t = cfg.projects_dir / "-proj" / "s1.jsonl"
@@ -150,6 +159,7 @@ def test_install_on_linux_writes_units_and_enables_the_timers(tmp_path):
     assert load_state(cfg.state_file).installed_at
 
 
+@POSIX_SCHEDULERS
 def test_uninstall_on_linux_disables_and_removes(tmp_path):
     cfg = Config.under(tmp_path)
     run = FakeRun()
@@ -164,6 +174,7 @@ def test_uninstall_on_linux_disables_and_removes(tmp_path):
     inst.uninstall(cfg, run=run, system="linux")  # idempotent
 
 
+@POSIX_SCHEDULERS
 def test_uninstall_on_linux_without_systemctl_still_removes_the_files(tmp_path):
     cfg = Config.under(tmp_path)
     paths = inst.install(cfg, run=FakeRun(), system="linux")
@@ -175,6 +186,7 @@ def test_uninstall_on_linux_without_systemctl_still_removes_the_files(tmp_path):
     assert not any(p.exists() for p in paths)
 
 
+@POSIX_SCHEDULERS
 def test_macos_still_gets_launchd(tmp_path):
     cfg = Config.under(tmp_path)
     run = FakeRun()

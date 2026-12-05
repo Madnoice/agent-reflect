@@ -37,7 +37,9 @@ def test_resolve_deleted_worktree_by_path_rule():
     assert resolve_project_root("/x/repo/.claude/worktrees/gone") == Path("/x/repo")
 
 
-def test_resolve_non_git_returns_none(tmp_path):
+def test_resolve_non_git_returns_none(tmp_path, monkeypatch):
+    # git looks no higher than the test's folder: a home that is itself a repository is no answer
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     assert resolve_project_root(str(tmp_path)) is None
     assert resolve_project_root(None) is None
 

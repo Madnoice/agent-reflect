@@ -222,6 +222,7 @@ def test_rebalance_only_run_is_journaled_and_keeps_no_archive(env):
     assert not (env.cfg.backups_dir / "memory" / RUN_ID).exists()  # rollback cannot undo index-only moves
 
 
+@pytest.mark.skipif(os.name == "nt", reason="chmod 0 does not make a file unreadable on Windows")
 def test_unreadable_auto_file_is_skipped_and_the_run_goes_on(env):
     gone = _lesson(env, "aaaa0001")
     _fill(env, 3)

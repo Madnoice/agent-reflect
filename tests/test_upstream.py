@@ -437,6 +437,7 @@ def test_a_candidate_file_that_cannot_be_written_keeps_the_mark(cfg):
 # -- config and digest ------------------------------------------------------------
 
 
+@pytest.mark.skipif(os.name == "nt", reason="[repos] is refused on Windows")
 def test_the_watched_test_rules_come_from_the_user_config(tmp_path):
     settings = tmp_path / "config.toml"
     settings.write_text('[repos]\nwebapp = "/r/webapp"\n\n[[upstream]]\nrepo = "webapp"\n'

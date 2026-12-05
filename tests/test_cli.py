@@ -225,6 +225,8 @@ def test_consolidate_command_writes_chart_into_digest(cfg, monkeypatch):
 @pytest.fixture
 def dubai():
     """The machine's zone pinned to UTC+4, the one the digest reads local days in."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("Windows cannot change a running process's time zone (no time.tzset)")
     before = os.environ.get("TZ")
     os.environ["TZ"] = "Asia/Dubai"
     time.tzset()
@@ -463,6 +465,7 @@ def test_max_segments_must_be_positive(cfg):
     assert cli.main(["backfill", "--since", "2026-10-01", "--max-segments", "-1"]) == 2
 
 
+@pytest.mark.skipif(os.name == "nt", reason="launchd: a uid and POSIX paths")
 def test_install_failure_is_clean_exit_one(cfg, monkeypatch, capsys):
     import subprocess
 
@@ -477,6 +480,7 @@ def test_install_failure_is_clean_exit_one(cfg, monkeypatch, capsys):
     assert "launchctl завершился с ошибкой" in err and "Bootstrap failed" in err and "abcdef123456" not in err
 
 
+@pytest.mark.skipif(os.name == "nt", reason="systemd units: their paths are POSIX")
 def test_install_failure_on_linux_names_systemctl(cfg, monkeypatch, capsys):
     import subprocess
 
@@ -491,6 +495,7 @@ def test_install_failure_on_linux_names_systemctl(cfg, monkeypatch, capsys):
     assert "systemctl завершился с ошибкой" in err and "Failed to connect to bus" in err and "abcdef123456" not in err
 
 
+@pytest.mark.skipif(os.name == "nt", reason="systemd units: their paths are POSIX")
 def test_install_without_systemctl_is_a_message_not_a_traceback(cfg, monkeypatch, capsys):
     def missing(argv, **kw):
         raise FileNotFoundError(2, "No such file or directory", argv[0])
