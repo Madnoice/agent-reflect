@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import subprocess
@@ -9,7 +8,7 @@ import threading
 
 import pytest
 
-from agent_reflect import guard, session_hook, session_roots
+from agent_reflect import guard, lock, session_hook, session_roots
 from agent_reflect.config import Config
 from agent_reflect.projects import resolve_project_root
 
@@ -149,8 +148,8 @@ def test_the_hook_waits_for_the_lock_the_compaction_holds(tmp_path, repo):
     _, worktree = repo
     hook_dir = tmp_path / "hooks"
     hook_dir.mkdir()
-    with open(hook_dir / session_roots.LOCK_NAME, "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with open(hook_dir / session_roots.LOCK_NAME, "a") as held:
+        lock.acquire(held.fileno(), blocking=True)
         with pytest.raises(subprocess.TimeoutExpired):  # killed while it waits, before it writes
             subprocess.run([sys.executable, session_hook.__file__], input=json.dumps(_payload(worktree)),
                            text=True, capture_output=True, timeout=2,
@@ -163,8 +162,8 @@ def test_the_hook_waits_for_the_lock_the_compaction_holds(tmp_path, repo):
 def test_the_compaction_waits_for_the_lock_the_hook_holds(cfg):
     _write(cfg, {"session": "gone", "transcript": "/nowhere/gone.jsonl", "root": "/r/1"})
     done = []
-    with open(guard.guard_dir(cfg) / session_roots.LOCK_NAME, "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with open(guard.guard_dir(cfg) / session_roots.LOCK_NAME, "a") as held:
+        lock.acquire(held.fileno(), blocking=True)
         worker = threading.Thread(target=lambda: done.append(session_roots.compact(cfg, limit=10)))
         worker.start()
         worker.join(timeout=1)

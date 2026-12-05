@@ -21,7 +21,6 @@ nightly compaction takes, so a line written while the log is being rewritten is 
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import subprocess
@@ -31,6 +30,7 @@ import time
 DEFAULT_DIR = os.path.expanduser("~/.claude/agent-reflect")
 ROOTS_NAME = "session-roots.jsonl"
 LOCK_NAME = "session-roots.lock"
+_LOCK_TRIES = 200  # 10 s of 50 ms waits on Windows; the hook itself is stopped at 5
 GIT_TIMEOUT_S = 3  # the hook itself is stopped at 5
 CONTINUED = ("resume", "compact")  # the same session going on: its start is already noted
 
@@ -53,6 +53,25 @@ def linked_worktree_root(cwd: str):
     return common[: -len("/.git")]
 
 
+def wait_for_lock(fd: int) -> None:
+    """Hold the session-roots lock, as agent_reflect.lock does with blocking=True (this file imports no package)."""
+    if os.name != "nt":
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return
+    import msvcrt
+
+    for _ in range(_LOCK_TRIES):
+        os.lseek(fd, 0, os.SEEK_SET)
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return
+        except OSError:
+            time.sleep(0.05)
+    raise OSError("the session-roots lock was never free")
+
+
 def main() -> int:
     try:
         data = json.loads(sys.stdin.read())
@@ -69,7 +88,7 @@ def main() -> int:
         record = {"session": session, "transcript": transcript, "cwd": cwd, "root": root,
                   "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
         with open(os.path.join(hook_dir, LOCK_NAME), "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            wait_for_lock(lock.fileno())
             with open(os.path.join(hook_dir, ROOTS_NAME), "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(record, ensure_ascii=False) + "\n")
     except Exception:

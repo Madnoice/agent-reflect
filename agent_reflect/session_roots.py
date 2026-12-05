@@ -12,11 +12,11 @@ rewrite holds the lock the hook appends under, so a line written meanwhile is no
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 from pathlib import Path
 
+from agent_reflect import lock
 from agent_reflect.config import Config
 from agent_reflect.guard import guard_dir
 from agent_reflect.session_hook import LOCK_NAME, ROOTS_NAME
@@ -65,8 +65,8 @@ def compact(cfg: Config, limit: int | None = None, exists=os.path.exists) -> boo
     try:
         if path.stat().st_size <= limit:
             return False
-        with open(path.with_name(LOCK_NAME), "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with open(path.with_name(LOCK_NAME), "a") as held:
+            lock.acquire(held.fileno(), blocking=True)
             text = path.read_text(encoding="utf-8", errors="replace")
             kept, seen = [], set()
             for session, record in _parse(text):
