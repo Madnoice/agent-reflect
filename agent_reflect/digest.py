@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 from urllib.parse import quote
 
-from . import chart, effect, health, host, i18n, memory_reads, recent, usage
+from . import chart, effect, health, host, i18n, memory_reads, proc, recent, usage
 from .config import Config
 from .i18n import quoted, t
 from .ledger import Lesson, parse_ts
@@ -619,7 +619,7 @@ def _toast(message: str, title: str, subtitle: str | None, group: str | None, op
 
 
 def notify(message: str, open_path: Path | None = None, *, title: str = "agent-reflect", subtitle: str | None = None,
-           group: str | None = None, run=subprocess.run, which=shutil.which, system: str | None = None) -> None:
+           group: str | None = None, run=proc.run, which=shutil.which, system: str | None = None) -> None:
     """Best effort: a failed notification never fails the run.
 
     On macOS a click opens `open_path` in its default app and `group` replaces the group's previous notification.

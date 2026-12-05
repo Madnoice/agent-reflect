@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import host
+from . import host, proc
 from .config import Config
 from .ledger import load_state, run_lock, save_state, snapshot_baseline
 from .transcript import list_transcripts
@@ -126,7 +126,7 @@ def _snapshot_if_new(cfg: Config) -> None:
         save_state(state, cfg.state_file)
 
 
-def install(cfg: Config, run=subprocess.run, system: str | None = None) -> list[Path]:
+def install(cfg: Config, run=proc.run, system: str | None = None) -> list[Path]:
     cfg.logs_dir.mkdir(parents=True, exist_ok=True)
     _snapshot_if_new(cfg)  # before bootstrap: RunAtLoad starts a run at once
     if (system or host.system()) != "macos":
@@ -168,7 +168,7 @@ def _systemctl_quietly(run, *args: str) -> None:
         pass
 
 
-def uninstall(cfg: Config, run=subprocess.run, system: str | None = None) -> None:
+def uninstall(cfg: Config, run=proc.run, system: str | None = None) -> None:
     if (system or host.system()) != "macos":
         for cmd in LABELS:
             _systemctl_quietly(run, "disable", "--now", f"{_unit(cmd)}.timer")

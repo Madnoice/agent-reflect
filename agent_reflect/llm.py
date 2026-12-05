@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Callable
 
+from agent_reflect import proc
 from agent_reflect.config import Config
 from agent_reflect.scrub import scrub
 
@@ -50,7 +51,7 @@ def take_spent() -> dict:
 
 
 def default_runner(argv: list[str], stdin: str, cwd: Path, timeout: int) -> subprocess.CompletedProcess:
-    return subprocess.run(argv, input=stdin, cwd=cwd, timeout=timeout, capture_output=True, text=True)
+    return proc.run(argv, input=stdin, cwd=cwd, timeout=timeout, capture_output=True, text=True)
 
 
 def ensure_isolation_files(cfg: Config) -> None:

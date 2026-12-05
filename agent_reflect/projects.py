@@ -4,6 +4,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from agent_reflect import proc
+
 _WORKTREE_MARKER = "/.claude/worktrees/"
 GIT_TIMEOUT_S = 30
 
@@ -32,7 +34,7 @@ def _git_main_root(cwd: str, run) -> Path | None:
     return Path(out[: -len("/.git")]) if len(out) > len("/.git") else None
 
 
-def resolve_project_root(cwd: str | None, run=subprocess.run) -> Path | None:
+def resolve_project_root(cwd: str | None, run=proc.run) -> Path | None:
     """Main repository root for a session's cwd, or None. Never raises."""
     if not cwd:
         return None

@@ -472,7 +472,7 @@ def _backup_targets(cfg: Config, run_id: str) -> list[str]:
     targets: list[str] = []
     for manifest in sorted((cfg.backups_dir / run_id).glob("*/manifest.json")):
         try:
-            targets += [m["src"] for m in json.loads(manifest.read_text())]
+            targets += [m["src"] for m in json.loads(manifest.read_text(encoding="utf-8"))]
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return targets

@@ -9,6 +9,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from agent_reflect import proc
 from agent_reflect.config import Config
 from agent_reflect.projects import GIT_TIMEOUT_S
 
@@ -123,7 +124,7 @@ def _repo_targets(cfg: Config, name: str, root: Path, run) -> list[Target]:
     return out
 
 
-def registry(cfg: Config, run=subprocess.run) -> list[Target]:
+def registry(cfg: Config, run=proc.run) -> list[Target]:
     targets = _personal_targets(cfg)
     for name, root in cfg.repos.items():
         targets.extend(_repo_targets(cfg, name, root, run))
@@ -191,7 +192,7 @@ def backup(cfg: Config, run_id: str, target: Target) -> None:
     folder = _backup_dir(cfg, run_id, target.key)
     folder.mkdir(parents=True, exist_ok=True)
     manifest_path = folder / "manifest.json"
-    manifest: list[dict] = json.loads(manifest_path.read_text()) if manifest_path.exists() else []
+    manifest: list[dict] = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else []
     seen = {m["src"] for m in manifest}
     for i, src in enumerate(p for p in (target.path, target.cursor_copy) if p is not None):
         if str(src) in seen:
@@ -210,7 +211,7 @@ def rollback(cfg: Config, run_id: str) -> list[Path]:
     if not run_dir.is_dir():
         return restored
     for manifest_path in sorted(run_dir.glob("*/manifest.json")):
-        for m in json.loads(manifest_path.read_text()):
+        for m in json.loads(manifest_path.read_text(encoding="utf-8")):
             src, saved = Path(m["src"]), Path(m["saved"])
             _write_atomic_bytes(src, saved.read_bytes(), saved)
             restored.append(src)

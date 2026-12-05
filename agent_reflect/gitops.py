@@ -6,6 +6,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
+from agent_reflect import proc
 from agent_reflect.scrub import scrub
 
 _TIMEOUT = 120
@@ -55,7 +56,7 @@ def _gh_env(token: str) -> dict:
     return {**os.environ, "GH_TOKEN": token}
 
 
-def gh_token(run=subprocess.run) -> str:
+def gh_token(run=proc.run) -> str:
     out = _exec(["git", "credential", "fill"], run, input="protocol=https\nhost=github.com\n\n")
     for line in out.splitlines():
         if line.startswith("password="):
@@ -65,13 +66,13 @@ def gh_token(run=subprocess.run) -> str:
     raise GitError("git credential fill returned no password")
 
 
-def prepare_worktree(repo: Path, branch: str, dest: Path, run=subprocess.run) -> None:
+def prepare_worktree(repo: Path, branch: str, dest: Path, run=proc.run) -> None:
     _git(repo, ["fetch", "origin", "main"], run)
     _git(repo, ["worktree", "add", "-b", branch, str(dest), "origin/main"], run)
 
 
 def commit_and_push(worktree: Path, paths: list[str], message: str, branch: str,
-                    run=subprocess.run) -> str:
+                    run=proc.run) -> str:
     """Commit the paths and push the branch; returns the pushed commit."""
     _git(worktree, ["add", "--", *paths], run)
     _git(worktree, ["commit", "-m", message], run)
@@ -80,18 +81,18 @@ def commit_and_push(worktree: Path, paths: list[str], message: str, branch: str,
     return sha
 
 
-def commits_since(worktree: Path, sha: str, run=subprocess.run) -> int:
+def commits_since(worktree: Path, sha: str, run=proc.run) -> int:
     """Commits on the worktree's HEAD after `sha`: work done there after the run pushed."""
     return int(_git(worktree, ["rev-list", "--count", f"{sha}..HEAD"], run).strip())
 
 
-def prune_worktrees(repo: Path, run=subprocess.run) -> None:
+def prune_worktrees(repo: Path, run=proc.run) -> None:
     """Drop git's records of worktrees whose folders are gone."""
     _git(repo, ["worktree", "prune"], run)
 
 
 def create_draft_pr(worktree: Path, branch: str, title: str, body: str, token: str,
-                    run=subprocess.run) -> str:
+                    run=proc.run) -> str:
     out = _exec(
         ["gh", "pr", "create", "--draft", "--base", "main", "--head", branch,
          "--title", title, "--body", body],
@@ -103,7 +104,7 @@ def create_draft_pr(worktree: Path, branch: str, title: str, body: str, token: s
     return lines[-1].strip()
 
 
-def pr_state(repo: Path, url: str, token: str, run=subprocess.run) -> str:
+def pr_state(repo: Path, url: str, token: str, run=proc.run) -> str:
     out = _exec(["gh", "pr", "view", url, "--json", "state"], run, cwd=repo, env=_gh_env(token))
     try:
         state = json.loads(out).get("state")
@@ -114,7 +115,7 @@ def pr_state(repo: Path, url: str, token: str, run=subprocess.run) -> str:
     return state
 
 
-def pr_merged_at(repo: Path, url: str, token: str, run=subprocess.run) -> str | None:
+def pr_merged_at(repo: Path, url: str, token: str, run=proc.run) -> str | None:
     """When the PR was merged, as YYYY-MM-DDTHH:MM:SSZ, or None when GitHub gives no time."""
     out = _exec(["gh", "pr", "view", url, "--json", "mergedAt"], run, cwd=repo, env=_gh_env(token))
     try:
@@ -132,18 +133,18 @@ def pr_merged_at(repo: Path, url: str, token: str, run=subprocess.run) -> str | 
     return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def file_at_origin_main(repo: Path, rel_path: str, run=subprocess.run) -> str:
+def file_at_origin_main(repo: Path, rel_path: str, run=proc.run) -> str:
     _git(repo, ["fetch", "origin", "main"], run)
     return _git(repo, ["show", f"origin/main:{rel_path}"], run)
 
 
-def origin_main_sha(repo: Path, run=subprocess.run) -> str:
+def origin_main_sha(repo: Path, run=proc.run) -> str:
     """origin/main after a fetch: the commit a weekly scan reads up to."""
     _git(repo, ["fetch", "origin", "main"], run)
     return _git(repo, ["rev-parse", "origin/main"], run).strip()
 
 
-def is_ancestor(repo: Path, sha: str, head: str, run=subprocess.run) -> bool:
+def is_ancestor(repo: Path, sha: str, head: str, run=proc.run) -> bool:
     """Whether `sha` is in `head`'s history; asked right after `head` was read from the same repo.
 
     Exit 1: a history rewrite left `sha` behind. Exit 128: git does not know `sha` at all
@@ -160,7 +161,7 @@ def is_ancestor(repo: Path, sha: str, head: str, run=subprocess.run) -> bool:
 
 
 def commits_touching(repo: Path, since: str, until: str, paths: list[str],
-                     run=subprocess.run) -> list[tuple[str, str, str]]:
+                     run=proc.run) -> list[tuple[str, str, str]]:
     """(sha, date, subject) of the non-merge commits in since..until that touch `paths`, oldest first.
 
     A subject in bytes that are not UTF-8 reads with U+FFFD in their place."""
@@ -174,12 +175,12 @@ def commits_touching(repo: Path, since: str, until: str, paths: list[str],
     return rows
 
 
-def commit_diff(repo: Path, sha: str, paths: list[str], run=subprocess.run) -> str:
+def commit_diff(repo: Path, sha: str, paths: list[str], run=proc.run) -> str:
     """What one commit changed in `paths`, as a unified diff; bytes that are not UTF-8 read as U+FFFD."""
     return _git(repo, ["show", "--format=", "--unified=3", sha, "--", *paths], run, errors="replace")
 
 
-def remove_worktree(repo: Path, dest: Path, run=subprocess.run, force: bool = True) -> None:
+def remove_worktree(repo: Path, dest: Path, run=proc.run, force: bool = True) -> None:
     """Without force git refuses a worktree with modified or untracked files. Ignored files go with
     it either way, and its commits stay on its branch."""
     _git(repo, ["worktree", "remove", *(["--force"] if force else []), str(dest)], run)
