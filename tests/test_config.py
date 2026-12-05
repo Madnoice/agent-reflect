@@ -7,6 +7,7 @@ import pytest
 from agent_reflect import config as config_module
 from agent_reflect import i18n
 from agent_reflect.config import Config, ConfigError, load_user_settings, user_config_path
+from agent_reflect.i18n import ui_lcid as REAL_UI_LCID  # tests/conftest.py replaces i18n.ui_lcid in each test
 
 NO_FILE = Path("/nonexistent/agent-reflect/config.toml")
 REPOS_OFF_WINDOWS = pytest.mark.skipif(sys.platform == "win32", reason="[repos] is refused on Windows "
@@ -346,3 +347,9 @@ def test_folder_for_is_the_nearest_listed_folder_and_a_folder_project_has_no_git
     assert cfg.is_folder_project(str(work)) and cfg.is_folder_project(str(work / "notes"))
     assert not cfg.is_folder_project(str(work / "repo"))  # a repository inside it stays a repository
     assert not cfg.is_folder_project(str(tmp_path / "elsewhere"))
+
+
+def test_the_windows_language_id_never_raises_where_ctypes_is_missing(monkeypatch):
+    # "auto" asks for it on every command: a Python built without _ctypes must not stop them all
+    monkeypatch.setitem(sys.modules, "ctypes", None)
+    assert REAL_UI_LCID(windows=False) is None and REAL_UI_LCID(windows=True) is None

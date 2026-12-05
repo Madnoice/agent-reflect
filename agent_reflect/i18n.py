@@ -78,13 +78,15 @@ def _language_of(tag: object) -> str | None:
     return tag.strip().replace("-", "_").split("_")[0].split(".")[0].lower() or None
 
 
-def ui_lcid() -> int | None:
-    """The language id Windows shows itself in (GetUserDefaultUILanguage); off Windows None."""
+def ui_lcid(windows: bool = os.name == "nt") -> int | None:
+    """The language id Windows shows itself in (GetUserDefaultUILanguage); off Windows, or with no ctypes, None."""
+    if not windows:
+        return None
     try:
         import ctypes
 
         return ctypes.windll.kernel32.GetUserDefaultUILanguage()
-    except (AttributeError, OSError):  # no windll: not Windows
+    except (ImportError, AttributeError, OSError):  # a Python built without _ctypes; no windll
         return None
 
 
