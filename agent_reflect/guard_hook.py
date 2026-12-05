@@ -65,9 +65,14 @@ _BLOCK_TAIL = ("Перепиши команду по уроку. Если уро
                "снять блок может только он, в своём терминале: {unblock}.")
 
 
-def shell_text(command: str) -> str:
-    """The command without the bodies of its heredocs."""
-    return _HEREDOC_RE.sub(lambda m: m.group(1), command)
+# a PowerShell here-string: what follows `@'` (or `@"`) ending a line, up to `'@` starting one, is text
+_HERE_STRING_RE = re.compile(r"""@(['"])[ \t]*\r?\n.*?\r?\n[ \t]*\1@""", re.S)
+
+
+def shell_text(command: str, powershell: bool = False) -> str:
+    """The command without the bodies of its heredocs, and for PowerShell of its here-strings."""
+    text = _HEREDOC_RE.sub(lambda m: m.group(1), command)
+    return _HERE_STRING_RE.sub(lambda m: "@" + m.group(1) * 2 + "@", text) if powershell else text
 
 
 def path_text(path: str, windows: bool | None = None) -> str:
@@ -205,7 +210,7 @@ def main() -> int:
                 return 0  # it worked, or it printed what it read: as the night, no failure of its own
         elif tool in SHELL_TOOLS:
             on, text = "command", tool_input.get("command")
-            text = shell_text(text) if isinstance(text, str) else text
+            text = shell_text(text, tool == "PowerShell") if isinstance(text, str) else text
         elif tool in EDIT_TOOLS:
             on, text = "path", tool_input.get(EDIT_TOOLS[tool])
             text = path_text(text) if isinstance(text, str) else text

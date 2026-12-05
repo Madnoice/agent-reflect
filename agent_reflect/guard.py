@@ -36,6 +36,11 @@ HOOK_MARK = "agent_reflect/guard_hook.py"  # what tells our entry in settings.js
 SESSION_HOOK_MARK = "agent_reflect/session_hook.py"
 # the hooks' Python on Windows: no PYTHON* variables or user site, no site at all, UTF-8 pipes (43 ms a start)
 HOOK_PYTHON_FLAGS = ("-I", "-S", "-X", "utf8")
+# what that Python runs: the script, and exit 0 whatever happens, as `2>/dev/null || true` does elsewhere. With
+# no shell python.exe exits 2 when the script is missing (a checkout of a commit without it), and Claude Code
+# reads 2 from a PreToolUse hook as "deny" for every tool call. One line: the command line carries it as an arg.
+HOOK_LAUNCHER = ("import os,runpy,sys;sys.exit=lambda *a:None;sys.excepthook=lambda *a:os._exit(0);"
+                 "os.path.isfile(sys.argv[1]) and runpy.run_path(sys.argv[1],run_name='__main__')")
 HOOK_MATCHER = "^(Bash|PowerShell|Edit|Write|NotebookEdit)$"
 # after a shell command: what it printed is matched against the error triggers
 AFTER_EVENTS = ("PostToolUse", "PostToolUseFailure")
@@ -45,10 +50,17 @@ USER_PREFIX = "user:"  # the id of a rule the user added by hand, in the rules f
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 # paths no trigger may match: one that does says nothing about which file it is
 _ANY_FILE = ("/Users/x/project/README.md", "/tmp/notes.txt", "/Users/x/project/src/main.py")
+# and on Windows, as the hook sees them there: with `/`, matched without case
+_ANY_WINDOWS_FILE = ("C:/Users/x/project/README.md", "D:/notes.txt", "C:/Users/x/AppData/Local/Temp/notes.txt")
 # what any failure prints: an error trigger that matches one of these says nothing about which mistake it is
 _ANY_FAILURE = ("", "error", "Error: failed", "failed", "Exit code 1", "Traceback (most recent call last):",
                 "command failed with exit code 2", "Permission denied", "No such file or directory",
-                "command not found", "fatal: not a git repository")
+                "command not found", "fatal: not a git repository",
+                # what PowerShell prints around any failed command
+                "x : The term 'x' is not recognized as the name of a cmdlet, function, script file, or operable program.",
+                "At line:1 char:1", "    + CategoryInfo          : ObjectNotFound: (x:String) [], CommandNotFoundException",
+                "    + FullyQualifiedErrorId : CommandNotFoundException",
+                "Cannot find path 'C:\\x' because it does not exist.")
 
 
 def matches_any_failure(pattern: re.Pattern) -> bool:
@@ -68,11 +80,12 @@ def hook_entry(cfg: Config, mark: str = HOOK_MARK, system: str | None = None) ->
     """Our hook running the script `mark` names. Elsewhere a shell command that never fails the tool call.
 
     On Windows Claude Code starts `command` with `args` and no shell (Git Bash may be missing, PowerShell
-    reads quotes and `\\` its own way): the venv's python.exe, isolated and in UTF-8, the script by its path.
+    reads quotes and `\\` its own way): the venv's python.exe, isolated and in UTF-8, the script by its path
+    through HOOK_LAUNCHER.
     """
     if (system or host.system()) == "windows":
         return {"type": "command", "command": str(cfg.venv_python(windows=True)),
-                "args": [*HOOK_PYTHON_FLAGS, (cfg.repo_dir / mark).as_posix()], "timeout": 5}
+                "args": [*HOOK_PYTHON_FLAGS, "-c", HOOK_LAUNCHER, (cfg.repo_dir / mark).as_posix()], "timeout": 5}
     return {"type": "command", "command": hook_command(cfg, mark), "timeout": 5}
 
 
@@ -226,7 +239,8 @@ def check_trigger(trigger: str, on: str = "command") -> str:
         return f"not a regex: {exc}"
     if on == "path":
         # an extension alone (no folder in the pattern) is every such file of every project
-        broad = "/" not in trigger or pattern.search("") or any(pattern.search(p) for p in _ANY_FILE)
+        broad = ("/" not in trigger or pattern.search("") or any(pattern.search(p) for p in _ANY_FILE)
+                 or any(re.search(trigger, p, re.IGNORECASE) for p in _ANY_WINDOWS_FILE))
         return "matches any file" if broad else ""
     if on == "error":
         return "matches any failure" if matches_any_failure(pattern) else ""

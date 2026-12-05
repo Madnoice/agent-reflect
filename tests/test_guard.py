@@ -180,7 +180,8 @@ def test_windows_hook_entry_runs_the_venv_python_with_args(cfg):
     # no shell between Claude Code and Python there: Git Bash may be missing, and PowerShell reads `\` and `"` its way
     assert guard.hook_entry(cfg, guard.HOOK_MARK, system="windows") == {
         "type": "command", "command": str(cfg.repo_dir / ".venv" / "Scripts" / "python.exe"),
-        "args": ["-I", "-S", "-X", "utf8", (cfg.repo_dir / "agent_reflect" / "guard_hook.py").as_posix()],
+        "args": ["-I", "-S", "-X", "utf8", "-c", guard.HOOK_LAUNCHER,
+                 (cfg.repo_dir / "agent_reflect" / "guard_hook.py").as_posix()],
         "timeout": 5}
     start = guard.hook_entry(cfg, guard.SESSION_HOOK_MARK, system="windows")
     assert start["args"][-1] == (cfg.repo_dir / "agent_reflect" / "session_hook.py").as_posix()
@@ -325,3 +326,51 @@ def test_folder_lessons_fire_only_in_their_own_transcripts(cfg, tmp_path):
     assert fired(folder) == ["f1"]
     assert fired(folder / "repo") == ["r1"]  # a repository inside the folder
     assert fired(folder / "notes") == []  # a folder project of its own
+
+
+def test_the_windows_hook_never_exits_with_the_code_that_denies(tmp_path):
+    # no shell means no `|| true`: python.exe exits 2 when the script is missing (a checkout of a commit
+    # without it), and Claude Code reads 2 from a PreToolUse hook as "deny" for every tool call
+    entry = guard.hook_entry(Config.under(tmp_path), system="windows")
+    launcher = entry["args"][:-1]
+    assert entry["args"][-1].endswith("agent_reflect/guard_hook.py")
+    broken = tmp_path / "broken.py"
+    broken.write_text("raise RuntimeError('boom')\n", encoding="utf-8")
+    for script in (tmp_path / "gone.py", broken):
+        proc = subprocess.run([sys.executable, *launcher, str(script)], input=b"{}", capture_output=True, timeout=30)
+        assert (proc.returncode, proc.stdout, proc.stderr) == (0, b"", b""), script
+    # and the real hook still speaks through it
+    guard_dir = tmp_path / "guard"
+    guard_dir.mkdir()
+    (guard_dir / guard.RULES_NAME).write_text(json.dumps({"rules": RULES}), encoding="utf-8")
+    proc = subprocess.run([sys.executable, *launcher, guard_hook.__file__],
+                          input=json.dumps(_payload("echo =====")).encode("utf-8"), capture_output=True,
+                          env={"AGENT_REFLECT_GUARD_DIR": str(guard_dir), "PATH": "/usr/bin:/bin"}, timeout=30)
+    assert proc.returncode == 0 and "Пиши" in json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
+
+
+def test_a_powershell_here_string_is_text_not_command():
+    # the PowerShell tool passes a commit message as @'...'@, as Bash does with a heredoc
+    command = "git commit -m @'\nRevert: stop using git push --force\n'@"
+    assert "push" not in guard_hook.shell_text(command, powershell=True)
+    assert "--force" not in guard_hook.shell_text('git commit -m @"\r\nno git push --force\r\n"@', powershell=True)
+    assert guard_hook.shell_text(command) == command  # Bash knows no here-strings
+    rules = guard.rules(State(lessons={"b1": lesson("b1", trigger=r"git push --force", block=True)}))
+    text = guard_hook.shell_text(command, powershell=True)
+    assert guard_hook.matching(rules, "command", text, "/h/.claude/projects/-Users-u-git-app/s1.jsonl", "/x") == []
+
+
+@pytest.mark.parametrize("trigger, on", [
+    ("CommandNotFoundException", "error"), ("FullyQualifiedErrorId", "error"), ("is not recognized as", "error"),
+    (r"^[a-z]:/", "path"), ("AppData/", "path"),
+])
+def test_a_trigger_that_matches_any_windows_failure_or_file_is_refused(trigger, on):
+    assert guard.check_trigger(trigger, on) != ""
+
+
+@pytest.mark.parametrize("trigger, on", [
+    (r"openwebui/tools/[^/]+\.py$", "path"), (r"rejected.*non-fast-forward", "error"),
+    (r"Cannot find path '.*\.env'", "error"),
+])
+def test_a_windows_trigger_about_one_thing_is_kept(trigger, on):
+    assert guard.check_trigger(trigger, on) == ""
