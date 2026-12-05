@@ -15,9 +15,9 @@ from datetime import datetime, timedelta, timezone
 from agent_reflect.i18n import t
 from agent_reflect.ledger import Lesson, State, parse_ts
 
-_MEMORY_FILE_RE = re.compile(r"/memory/auto_([A-Za-z0-9]+)\.md$")
+_MEMORY_FILE_RE = re.compile(r"[/\\]memory[/\\]auto_([A-Za-z0-9]+)\.md$")  # `\`: Claude Code for Windows
 _MENTION_RE = re.compile(r"auto_([A-Za-z0-9]+)\.md")
-_MENTION_TOOLS = ("Grep", "Bash")
+_MENTION_TOOLS = ("Grep", "Bash", "PowerShell")
 # The digest says the index lines do not reach the agent only after this much evidence.
 STALLED_AFTER_COUNTING = timedelta(days=14)  # since State.reads_since, not the install
 STALLED_LIVE_FOR = timedelta(days=7)

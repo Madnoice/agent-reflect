@@ -23,3 +23,6 @@ agent_reflect = ["prompts/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# a text file or pipe opened without encoding= reads the code page on Windows: an error wherever
+# PYTHONWARNDEFAULTENCODING=1 makes Python say so (tests-windows)
+filterwarnings = ["error::EncodingWarning"]

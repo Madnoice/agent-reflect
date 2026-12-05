@@ -14,7 +14,7 @@ from agent_reflect import guard, reflect, session_roots
 from agent_reflect.config import Config
 from agent_reflect.ledger import State
 from agent_reflect.llm import LlmError
-from agent_reflect.projects import memory_dir_for, sanitize
+from agent_reflect.projects import canonical_root, memory_dir_for, sanitize
 from agent_reflect.reflect import run
 
 NOW = datetime(2026, 10, 20, 3, 0, 0, tzinfo=timezone.utc)
@@ -48,7 +48,7 @@ class Calls:
 def env(tmp_path, monkeypatch):
     cfg = Config.under(tmp_path)
     cfg.claude_settings.parent.mkdir(parents=True, exist_ok=True)
-    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}))
+    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}), encoding="utf-8")
     root = tmp_path / "proj"
     root.mkdir()
     monkeypatch.setattr(reflect, "resolve_project_root", lambda cwd: root if cwd else None)
@@ -121,7 +121,7 @@ def test_llm_error_does_not_advance_offset_and_stops_after_three(env):
 
 
 def test_autodream_enabled_aborts_without_writes(env):
-    env.cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": True}))
+    env.cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": True}), encoding="utf-8")
     p = env.add("a", _signal_entries())
     llm = Calls()
     run(env.cfg, env.state, now=NOW, llm=llm)
@@ -175,7 +175,7 @@ def test_apply_crash_is_isolated_and_advances(env, monkeypatch):
 def test_prompt_uses_fresh_index_and_new_lessons(env):
     memory = memory_dir_for(env.cfg.projects_dir, env.root)
     memory.mkdir(parents=True)
-    (memory / "MEMORY.md").write_text("# Index\n- [x.md](x.md) — MARKER-HOOK\n")
+    (memory / "MEMORY.md").write_text("# Index\n- [x.md](x.md) — MARKER-HOOK\n", encoding="utf-8")
     env.add("a", _signal_entries("a"), age=40000)
     env.add("b", _signal_entries("b"), age=39000)
     new = {"verdict": "NEW", "notes": "n", "title": "T", "hook": "hook", "cue": "UNIQUE-CUE-XYZ",
@@ -281,7 +281,7 @@ def test_index_line_deleted_by_user_rejects_lesson_and_syncs_cursor(env):
     run(env.cfg, env.state, now=NOW, llm=Calls())
     assert lesson.status == "rejected" and not (memory / lesson.file).exists()
     assert env.state.rejected_cues[str(env.root)] == ["ситуация aaaa0001"]
-    assert "mine.md" in mdc.read_text() and lesson.file not in mdc.read_text()
+    assert "mine.md" in mdc.read_text(encoding="utf-8") and lesson.file not in mdc.read_text(encoding="utf-8")
 
 
 def test_user_lines_past_the_limit_push_auto_lines_out(env):
@@ -295,7 +295,7 @@ def test_user_lines_past_the_limit_push_auto_lines_out(env):
     run(cfg, env.state, now=NOW, llm=Calls())
     text = (memory / "MEMORY.md").read_text(encoding="utf-8")
     assert lesson.status == "staged" and lesson.file not in text and len(text.splitlines()) == 10
-    assert lesson.file not in mdc.read_text() and "u7.md" in mdc.read_text()
+    assert lesson.file not in mdc.read_text(encoding="utf-8") and "u7.md" in mdc.read_text(encoding="utf-8")
 
 
 def test_reflect_calls_the_model_at_medium_effort(env):
@@ -496,7 +496,7 @@ def test_a_dry_run_has_no_verdicts_and_still_counts(env):
 
 
 def test_an_aborted_run_still_returns_the_new_keys(env):
-    env.cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": True}))
+    env.cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": True}), encoding="utf-8")
     result = run(env.cfg, env.state, now=NOW, llm=Calls())
     assert result["verdicts"] == [] and result["no_signals"] == 0 and result["deferred"] == 0
 
@@ -695,7 +695,7 @@ def test_old_state_without_the_baseline_flag_loads(tmp_path):
     from agent_reflect.ledger import load_state
 
     path = tmp_path / "state.json"
-    path.write_text(json.dumps({"installed_at": "2026-10-01T00:00:00Z", "sessions": {}}))
+    path.write_text(json.dumps({"installed_at": "2026-10-01T00:00:00Z", "sessions": {}}), encoding="utf-8")
     assert load_state(path).subagent_baseline_done is False
 
 
@@ -904,7 +904,7 @@ def test_old_state_without_health_loads(tmp_path):
     from agent_reflect.ledger import load_state
 
     path = tmp_path / "state.json"
-    path.write_text(json.dumps({"installed_at": "2026-10-01T00:00:00Z"}))
+    path.write_text(json.dumps({"installed_at": "2026-10-01T00:00:00Z"}), encoding="utf-8")
     state = load_state(path)
     assert state.health == {} and state.health_offsets == {}
 
@@ -948,7 +948,7 @@ def test_a_subagent_lesson_is_at_most_medium_and_staged(env):
     (lesson,) = env.state.lessons.values()
     assert lesson.confidence == "medium" and lesson.status == "staged"
     index = memory_dir_for(env.cfg.projects_dir, env.root) / "MEMORY.md"
-    assert not index.exists() or lesson.file not in index.read_text()
+    assert not index.exists() or lesson.file not in index.read_text(encoding="utf-8")
 
 
 def test_prompt_says_the_task_text_is_no_evidence(env):
@@ -1024,5 +1024,58 @@ def test_a_fresh_install_starts_counting_reads_on_the_next_run(tmp_path):
     from agent_reflect.ledger import load_state
 
     path = tmp_path / "state.json"
-    path.write_text(json.dumps({"installed_at": "2026-10-01T00:00:00Z"}))
+    path.write_text(json.dumps({"installed_at": "2026-10-01T00:00:00Z"}), encoding="utf-8")
     assert load_state(path).reads_since is None
+
+
+def test_a_session_in_a_listed_folder_is_a_project(env, monkeypatch):
+    # a folder outside git the config lists (D:\\AI with its tools and notes) is a project; Claude Code
+    # keys the memory of a session outside git by the folder it started in, so that folder is the root
+    from dataclasses import replace
+
+    monkeypatch.setattr(reflect, "resolve_project_root", lambda cwd: None)
+    folder = env.tmp / "work"
+    cfg = replace(env.cfg, folders=(folder,))
+    start = folder / "notes"
+    start.mkdir(parents=True)
+    env.add("f", _signal_entries(cwd=str(start)), slug=sanitize(str(start)))
+    env.add("o", _signal_entries(session="s2", cwd=str(env.tmp / "elsewhere")), slug="-elsewhere")
+    result = run(cfg, env.state, now=NOW, llm=Calls(result=NEW_HIGH))
+    assert result["outcomes"]["no_project"] == 1  # a folder the config does not list is still none
+    (lesson,) = env.state.lessons.values()
+    assert lesson.project_root == canonical_root(str(start))
+    assert Path(lesson.memory_dir) == memory_dir_for(cfg.projects_dir, Path(canonical_root(str(start))))
+
+
+def test_git_still_wins_inside_a_listed_folder(env, monkeypatch):
+    from dataclasses import replace
+
+    cfg = replace(env.cfg, folders=(env.tmp,))
+    env.add("g", _signal_entries(cwd=str(env.root / "src")))  # env's git answers env.root for any folder
+    run(cfg, env.state, now=NOW, llm=Calls(result=NEW_HIGH))
+    (lesson,) = env.state.lessons.values()
+    assert lesson.project_root == str(env.root)
+    # and so does the root noted at the start of a session whose worktree is gone
+    env.state.lessons.clear()
+    monkeypatch.setattr(reflect, "resolve_project_root", lambda cwd: None)
+    p = env.add("w", _signal_entries(session="s3", cwd=str(env.tmp / "wt")))
+    _record_start(env, p, env.root)
+    run(cfg, env.state, now=NOW, llm=Calls(result=NEW_HIGH))
+    (lesson,) = env.state.lessons.values()
+    assert lesson.project_root == str(env.root)
+
+
+def test_a_start_folder_that_is_gone_or_in_a_repository_git_cannot_read_is_no_project(env, monkeypatch):
+    # a folder removed since (a clone deleted before the night), or a repository git did not answer for
+    # (git missing, "dubious ownership"): a folder project there would get lessons no session loads
+    from dataclasses import replace
+
+    monkeypatch.setattr(reflect, "resolve_project_root", lambda cwd: None)
+    folder = env.tmp / "work"
+    (folder / "repo" / ".git").mkdir(parents=True)
+    (folder / "repo" / "src").mkdir()
+    cfg = replace(env.cfg, folders=(folder,))
+    env.add("gone", _signal_entries(cwd=str(folder / "gone")), slug="-gone")
+    env.add("repo", _signal_entries(session="s2", cwd=str(folder / "repo" / "src")), slug="-repo")
+    result = run(cfg, env.state, now=NOW, llm=Calls(result=NEW_HIGH))
+    assert result["outcomes"]["no_project"] == 2 and env.state.lessons == {}

@@ -50,3 +50,24 @@ jobs:
           enable-cache: false
       - name: Tests
         run: uv run --locked pytest -q
+
+  tests-windows:
+    # Native Windows (Task Scheduler, the hooks without a shell, paths with `\` and any case, the toast
+    # from Windows itself): the same suite; what only POSIX has (file modes, launchd, systemd, time.tzset)
+    # is skipped with its reason. Not required by the ruleset, so a runner image change there cannot block a merge.
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.3"
+          enable-cache: false
+      - name: Tests
+        # a text file or pipe opened without encoding= fails the suite (pyproject: error::EncodingWarning):
+        # the runner's cp1252 and a Russian Windows' cp1251 differ, and a test passing on one fails on the other
+        env:
+          PYTHONWARNDEFAULTENCODING: "1"
+        run: uv run --locked pytest -q

@@ -14,6 +14,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 
+from . import fsutil
 from .config import Config
 from .ledger import State, parse_ts
 from .transcript import session_title
@@ -237,7 +238,7 @@ def append(cfg: Config, records: list[dict], now: datetime, tz: tzinfo | None = 
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)

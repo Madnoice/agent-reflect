@@ -47,12 +47,13 @@ def test_the_verify_model_can_be_set_apart_from_the_reflect_model(tmp_path):
 
 # -- a trigger over the error text -----------------------------------------------------------
 
+import io  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
-from pathlib import Path  # noqa: E402
+from pathlib import Path, PurePosixPath  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
 import pytest  # noqa: E402
@@ -174,7 +175,9 @@ def _hook(tmp_path, payload, rules):
     guard_dir = tmp_path / "guard"
     guard_dir.mkdir(exist_ok=True)
     (guard_dir / guard.RULES_NAME).write_text(json.dumps({"rules": rules}), encoding="utf-8")
-    proc = subprocess.run([sys.executable, guard_hook.__file__], input=json.dumps(payload), text=True,
+    if any(rule.get("on") == "error" for rule in rules):  # as guard.sync: on Windows the hook looks for it itself
+        (guard_dir / guard.ERROR_RULES_MARK).touch()
+    proc = subprocess.run([sys.executable, guard_hook.__file__], input=json.dumps(payload), encoding="utf-8",
                           capture_output=True, env={"AGENT_REFLECT_GUARD_DIR": str(guard_dir), "PATH": "/usr/bin:/bin"})
     fires = guard_dir / guard.FIRES_NAME
     return proc, (fires.read_text(encoding="utf-8").splitlines() if fires.exists() else [])
@@ -192,6 +195,26 @@ def test_the_hook_shows_the_lesson_after_a_failure_whose_error_matches(tmp_path)
     assert out["hookEventName"] == "PostToolUseFailure"
     assert "уже встречалась" in out["additionalContext"] and "git pull --rebase" in out["additionalContext"]
     assert [json.loads(line)["on"] for line in fires] == ["error"]
+
+
+def test_the_hook_shows_the_lesson_after_a_failed_powershell_command(tmp_path):
+    """Claude Code for Windows runs PowerShell beside Bash: its failures teach the same."""
+    payload = {"session_id": "s1", "transcript_path": TRANSCRIPT, "cwd": "/x", "hook_event_name": "PostToolUseFailure",
+               "tool_name": "PowerShell", "tool_input": {"command": "git push"}, "error": REJECTED}
+    proc, fires = _hook(tmp_path, payload, ERROR_RULES)
+    assert json.loads(proc.stdout)["hookSpecificOutput"]["hookEventName"] == "PostToolUseFailure"
+    assert [json.loads(line)["on"] for line in fires] == ["error"]
+
+
+def test_what_get_content_prints_is_no_failure_of_its_own(tmp_path):
+    from agent_reflect import transcript
+
+    for command in ("Get-Content notes.md", "get-content notes.md", "gc x.log", "Select-String -Path x.log err"):
+        assert guard_hook.reads_files(command, powershell=True), command
+        assert transcript._reads_files(command, powershell=True), command
+    proc, fires = _hook(tmp_path, {**_after_success("Get-Content push.log", REJECTED + "\nExit code 1"),
+                                   "tool_name": "PowerShell"}, ERROR_RULES)
+    assert (proc.stdout, fires) == ("", [])
 
 
 def _after_success(command, stderr):
@@ -240,7 +263,7 @@ def test_the_hook_goes_in_after_bash_and_after_a_failed_bash_and_comes_out_of_bo
     assert sorted(hooks) == ["PostToolUse", "PostToolUseFailure", "PreToolUse", "SessionStart"]
     for event in ("PostToolUse", "PostToolUseFailure"):
         (entry,) = hooks[event]
-        assert entry["matcher"] == "^Bash$" and guard.HOOK_MARK in entry["hooks"][0]["command"]
+        assert entry["matcher"] == "^(Bash|PowerShell)$" and guard.HOOK_MARK in json.dumps(entry["hooks"][0])
     assert guard.uninstall_hook(cfg) is True and guard.uninstall_hook(cfg) is False
     assert json.loads(cfg.claude_settings.read_text(encoding="utf-8")) == {}
 
@@ -511,7 +534,7 @@ def test_the_reflect_prompt_lists_a_moved_lesson_with_its_mark():
     moved = _moved(at=datetime(2026, 10, 1, tzinfo=timezone.utc))
     old = _lesson("p0", status="promoted")
     state = State(lessons={"p1": moved, "p0": old, "r1": _lesson("r1", status="removed")})
-    assert [lesson.id for lesson in prompt_lessons(state, Path(moved.project_root))] == ["p1"]
+    assert [lesson.id for lesson in prompt_lessons(state, PurePosixPath(moved.project_root))] == ["p1"]
     assert _auto_line(moved).startswith("p1 [перенесён в скилл 2026-10-01T00:00:00Z]: ")
 
 
@@ -677,7 +700,7 @@ def test_the_night_counts_an_error_trigger_when_no_lesson_has_a_command_trigger(
 
     cfg = Config.under(tmp_path)
     cfg.claude_settings.parent.mkdir(parents=True, exist_ok=True)
-    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}))
+    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}), encoding="utf-8")
     root = _git_repo(tmp_path / "work" / "alpha")
     failed = {**tool_use(str(root), 1, "toolu_1", "git push")}
     failed.update(type="user", uuid="u1", message={"role": "user", "content": [
@@ -806,9 +829,31 @@ def test_a_lesson_shown_for_its_file_is_still_shown_for_its_error(tmp_path):
     assert [json.loads(line)["on"] for line in fires] == ["path", "error"]
 
 
+def test_on_windows_the_after_hook_quits_at_once_while_no_rule_is_over_an_error(tmp_path, monkeypatch, capsys):
+    # there no shell test stands in front of it in settings.json: the script looks for the mark itself
+    assert guard_hook.ERROR_RULES_MARK == guard.ERROR_RULES_MARK
+    (tmp_path / guard.RULES_NAME).write_text(json.dumps({"rules": ERROR_RULES}), encoding="utf-8")
+    monkeypatch.setattr(guard_hook, "GUARD_DIR", str(tmp_path))
+    payload = json.dumps({"session_id": "s1", "transcript_path": TRANSCRIPT, "cwd": "/x",
+                          "hook_event_name": "PostToolUseFailure", "tool_name": "PowerShell",
+                          "tool_input": {"command": "git push"}, "error": REJECTED})
+
+    def hook(windows: bool) -> str:
+        monkeypatch.setattr(guard_hook, "WINDOWS", windows)
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(payload.encode("utf-8")), encoding="utf-8"))
+        assert guard_hook.main() == 0
+        return capsys.readouterr().out
+
+    assert hook(windows=True) == ""
+    assert "уже встречалась" in hook(windows=False)  # elsewhere the shell test did it before Python started
+    (tmp_path / guard.FIRES_NAME).unlink()
+    (tmp_path / guard.ERROR_RULES_MARK).touch()
+    assert "уже встречалась" in hook(windows=True)
+
+
 def test_the_after_bash_hook_starts_python_only_while_there_are_error_rules(tmp_path):
     cfg = Config.under(tmp_path)
-    guard.install_hook(cfg)
+    guard.install_hook(cfg, system="linux")
     hooks = json.loads(cfg.claude_settings.read_text(encoding="utf-8"))["hooks"]
     marker = guard.guard_dir(cfg) / guard.ERROR_RULES_MARK
     for event in ("PostToolUse", "PostToolUseFailure"):
@@ -1004,7 +1049,7 @@ def test_a_rollback_of_a_personal_skill_ends_the_watch_on_its_moves(tmp_path):
     assert ended == ["p1"]
     assert (state.lessons["p1"].effect, state.lessons["p2"].effect) == ("rolled_back", "")
     # p1's rule is gone from the skill; p2 is still watched while its PR waits
-    assert prompt_lessons(state, Path(state.lessons["p1"].project_root)) == [state.lessons["p2"]]
+    assert prompt_lessons(state, PurePosixPath(state.lessons["p1"].project_root)) == [state.lessons["p2"]]
 
 
 def test_the_patterns_of_a_lesson_are_listed_in_one_place():
@@ -1167,3 +1212,15 @@ def test_the_agent_may_change_a_lesson_whose_block_no_longer_holds(tmp_path, mon
     save_state(State(lessons={"b1": _lesson("b1", trigger=ECHO, block=True, status="staged")}), cfg.state_file)
     monkeypatch.setenv("CLAUDECODE", "1")
     assert main(["guard", "unset", "b1"]) == 0
+
+
+def test_powershell_names_are_readers_only_for_powershell(tmp_path):
+    # macOS and Linux keep what they had: there `sls` is the Serverless CLI, and a name's case counts
+    from agent_reflect import transcript
+
+    for command in ("sls deploy", "gc --stats", "Get-Content x", "CAT x"):
+        assert not guard_hook.reads_files(command) and not transcript._reads_files(command), command
+    assert guard_hook.reads_files("cat x", powershell=True) and transcript._reads_files("CAT x", powershell=True)
+    assert transcript._looks_around("gc x", powershell=True) and not transcript._looks_around("gc x")
+    proc, fires = _hook(tmp_path, _after_success("sls deploy", REJECTED + "\nExit code 1"), ERROR_RULES)
+    assert [json.loads(line)["on"] for line in fires] == ["error"]

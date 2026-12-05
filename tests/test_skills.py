@@ -216,8 +216,8 @@ def test_apply_personal_writes_both_copies_then_rollback_restores(cfg: Config) -
     notes = apply_personal(cfg, "run1", target, "old rule", "new rule")
 
     assert notes == []
-    assert "new rule" in main.read_text() and "old rule" not in main.read_text()
-    assert "new rule" in cursor.read_text()
+    assert "new rule" in main.read_text(encoding="utf-8") and "old rule" not in main.read_text(encoding="utf-8")
+    assert "new rule" in cursor.read_text(encoding="utf-8")
     assert list_backups(cfg) == ["run1"]
 
     restored = rollback(cfg, "run1")
@@ -236,7 +236,7 @@ def test_apply_personal_cursor_diverged_note(cfg: Config) -> None:
     notes = apply_personal(cfg, "run1", _personal(cfg), "old rule", "new rule")
 
     assert notes == [f"cursor copy diverged: {cursor}"]
-    assert "new rule" in main.read_text()
+    assert "new rule" in main.read_text(encoding="utf-8")
     assert cursor.read_bytes() == cursor_before
 
 
@@ -256,7 +256,7 @@ def test_apply_personal_cursor_write_failure_is_a_note(cfg: Config, monkeypatch)
     monkeypatch.setattr(skills, "write_atomic", flaky)
     notes = apply_personal(cfg, "run1", _personal(cfg), "old rule", "new rule")
 
-    assert "new rule" in main.read_text() and "old rule" in cursor.read_text()
+    assert "new rule" in main.read_text(encoding="utf-8") and "old rule" in cursor.read_text(encoding="utf-8")
     assert len(notes) == 1 and notes[0].startswith(f"cursor copy not written: {cursor}")
 
 
@@ -287,13 +287,15 @@ def test_apply_personal_keeps_mode_and_crlf(cfg: Config) -> None:
     text = SKILL.format(n="alpha").replace("\n", "\r\n")
     main = _skill(cfg.personal_skills_dir, "alpha")
     main.write_bytes(text.encode("utf-8"))
-    main.chmod(0o750)
+    posix = os.name != "nt"  # Windows keeps no rwx bits: only the CRLF half holds there
+    if posix:
+        main.chmod(0o750)
     cfg.repos.clear()
 
     apply_personal(cfg, "run1", _personal(cfg), "old rule", "new rule")
 
     assert main.read_bytes() == text.replace("old rule", "new rule").encode("utf-8")
-    assert os.stat(main).st_mode & 0o777 == 0o750
+    assert not posix or os.stat(main).st_mode & 0o777 == 0o750
     assert [p.name for p in main.parent.iterdir()] == ["SKILL.md"]  # no temp leftovers
 
 
@@ -305,7 +307,7 @@ def test_backup_layout_and_manifest(cfg: Config) -> None:
     backup(cfg, "run1", _personal(cfg))
 
     folder = cfg.backups_dir / "run1" / "personal__alpha"
-    manifest = json.loads((folder / "manifest.json").read_text())
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     assert [m["src"] for m in manifest] == [str(main), str(cursor)]
     for m in manifest:
         assert Path(m["saved"]).read_bytes() == Path(m["src"]).read_bytes()

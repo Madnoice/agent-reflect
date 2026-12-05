@@ -9,6 +9,7 @@ from pathlib import Path
 from agent_reflect import health as _health
 from agent_reflect.health import HealthEvent
 from agent_reflect.i18n import t
+from agent_reflect.projects import slashed, slug_key
 from agent_reflect.promptkit import squash
 from agent_reflect.scrub import scrub
 from agent_reflect.usage import LessonRead, lesson_ids
@@ -32,12 +33,15 @@ _SILENT_RE = re.compile(
 )
 # Commands that print files or history: what they show is content, not their own failure.
 _READERS = frozenset({"cat", "head", "tail", "less", "grep", "rg"})
+# and for the PowerShell tool (Claude Code for Windows) also its own names and aliases, in any case
+_PS_READERS = _READERS | {"get-content", "gc", "type", "select-string", "sls"}
 _GIT_READERS = frozenset({"diff", "show", "log"})
 # Commands that only look around: between a failing streak and its fix they neither end
 # the streak nor count as the fix, and their output (a cat of .env, say) is never shown.
 # Not listed on purpose: env, echo, find, git branch, git remote — each can also change things.
 _LOOKERS = _READERS | {"ls", "pwd", "which", "type", "wc", "file", "stat", "tree",
                        "printenv", "du", "df", "ps", "whoami", "date"}
+_PS_LOOKERS = _LOOKERS | _PS_READERS
 _GIT_LOOKERS = _GIT_READERS | {"status", "rev-parse", "blame", "ls-files"}
 _LEADING_CD_RE = re.compile(r"""\s*cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*&&\s*""")
 # Whole words only: "стой" must not fire inside "простой" or "достойные".
@@ -266,7 +270,8 @@ def _edited_file(name: str, inp) -> str:
     """The file a tool call writes to, one line and scrubbed; "" for any other call."""
     key = EDIT_TOOLS.get(name)
     path = inp.get(key) if key and isinstance(inp, dict) else None
-    return _clip(_one_line(path), _FILE_MAX) if isinstance(path, str) and path.strip() else ""
+    # on Windows with `/`, as the hook gives a path trigger the file being edited
+    return _clip(_one_line(slashed(path)), _FILE_MAX) if isinstance(path, str) and path.strip() else ""
 
 
 def _same_input(name: str, inp) -> str:
@@ -340,12 +345,12 @@ def _words(command: str) -> list[str]:
     return words
 
 
-def _first_word_in(command: str, plain: frozenset, git: frozenset) -> bool:
+def _first_word_in(command: str, plain: frozenset, git: frozenset, powershell: bool = False) -> bool:
     words = _words(command)
     if not words:
         return False
     first, rest = words[0], words[1:]
-    if first in plain:
+    if (first.casefold() if powershell else first) in plain:
         return True
     if first == "sed":
         return rest[:1] == ["-n"]
@@ -356,14 +361,14 @@ def _first_word_in(command: str, plain: frozenset, git: frozenset) -> bool:
     return False
 
 
-def _reads_files(command: str) -> bool:
+def _reads_files(command: str, powershell: bool = False) -> bool:
     """True when the command's first word (after a leading `cd … &&`) prints files or history."""
-    return _first_word_in(command, _READERS, _GIT_READERS)
+    return _first_word_in(command, _PS_READERS if powershell else _READERS, _GIT_READERS, powershell)
 
 
-def _looks_around(command: str) -> bool:
+def _looks_around(command: str, powershell: bool = False) -> bool:
     """True for a command that only reads or lists: no fix, whatever it prints."""
-    return _first_word_in(command, _LOOKERS, _GIT_LOOKERS)
+    return _first_word_in(command, _PS_LOOKERS if powershell else _LOOKERS, _GIT_LOOKERS, powershell)
 
 
 def _program(command: str) -> str:
@@ -483,7 +488,7 @@ def _recovery(streak: list, name: str | None, command: str, call: str, ts: str |
     if not streak or name != streak[-1][1]:
         return None
     shell = name in _SHELL_TOOLS
-    if shell and (_looks_around(command) or _program(command) != streak[-1][3]):
+    if shell and (_looks_around(command, name == "PowerShell") or _program(command) != streak[-1][3]):
         return None
     program = streak[-1][3]
     failures = [f for f in streak if f[1] == name and (not shell or f[3] == program)]
@@ -643,7 +648,7 @@ def read_segment(path: Path, start: int) -> Segment:
                     text = _result_text(b.get("content"))
                     rec = {"kind": _error_kind(text), "ts": ts, "tool": name or None,
                            "tool_input": inp, "text": _clip(text, _TEXT_MAX), "after": ""}
-                elif name in _SHELL_TOOLS and not _reads_files(commands.get(use_id, "")):
+                elif name in _SHELL_TOOLS and not _reads_files(commands.get(use_id, ""), name == "PowerShell"):
                     line = _silent_failure_line(_result_text(b.get("content")))
                     if line is not None:
                         rec = {"kind": "silent_failure", "ts": ts, "tool": name,
@@ -715,15 +720,16 @@ def read_segment(path: Path, start: int) -> Segment:
     )
 
 
-def list_transcripts(projects_dir: Path, exclude_prefixes: tuple[str, ...]) -> list[Path]:
+def list_transcripts(projects_dir: Path, exclude_prefixes: tuple[str, ...], windows: bool | None = None) -> list[Path]:
     """Session transcripts and their subagents' ones, oldest first.
 
-    Project folders named with an excluded prefix are skipped; a file that vanishes
-    or cannot be read is left out, and nothing here raises.
+    Project folders named with an excluded prefix are skipped (on Windows whatever the case); a file that
+    vanishes or cannot be read is left out, and nothing here raises.
     """
     found: list[tuple[float, str, Path]] = []
+    excluded = tuple(slug_key(prefix, windows) for prefix in exclude_prefixes)
     try:
-        dirs = [d for d in projects_dir.iterdir() if d.is_dir() and not d.name.startswith(exclude_prefixes)]
+        dirs = [d for d in projects_dir.iterdir() if d.is_dir() and not slug_key(d.name, windows).startswith(excluded)]
     except OSError:
         return []
     for d in dirs:

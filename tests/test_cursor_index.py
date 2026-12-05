@@ -123,3 +123,20 @@ def test_sync_regenerates_while_cursor_sync_is_on(tmp_path):
 
     assert sync(Config.under(tmp_path), project, memory) is True
     assert _mdc(project).read_text(encoding="utf-8") == CURSOR_HEADER + "- [a.md](.cursor/memory/a.md) — x\n"
+
+
+def test_cursor_index_leaves_folder_projects_alone(tmp_path):
+    import dataclasses
+
+    from agent_reflect.config import Config
+    from agent_reflect.cursor_index import sync
+
+    project = _project(tmp_path)
+    memory = _memory(tmp_path, "# Memory Index\n\n- [a.md](a.md) — x\n".encode())
+    before = _mdc(project).read_bytes()
+    cfg = dataclasses.replace(Config.under(tmp_path), folders=(tmp_path,))
+
+    assert sync(cfg, project, memory) is False
+    assert _mdc(project).read_bytes() == before
+    (project / ".git").mkdir()  # a repository in a listed folder is a project like any other
+    assert sync(cfg, project, memory) is True

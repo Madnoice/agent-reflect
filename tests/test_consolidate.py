@@ -60,7 +60,7 @@ def _git(repo: Path, *args: str) -> None:
 
 def _write(path: Path, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
     return path
 
 
@@ -468,7 +468,7 @@ def test_an_edit_that_logs_an_incident_is_refused_and_the_lesson_stays(env):
 def test_a_skill_that_grows_past_the_advisory_size_is_still_edited_and_flagged(env):
     lesson = _lesson(env, "aaaa0001")
     big = SKILL.format(n="alpha") + "filler line\n" * 2000
-    env.alpha.write_text(big, encoding="utf-8")
+    env.alpha.write_text(big, encoding="utf-8", newline="\n")
     summary = _run(env, FakeLlm(_plan(promotions=[_promote("personal:alpha", [lesson.id])]),
                                 edits={"personal:alpha": _edit()}))
     assert lesson.status == "promoted" and summary["errors"] == []
@@ -726,7 +726,7 @@ def test_plan_failure_keeps_schedule_and_events(env):
 
 
 def test_autodream_enabled_touches_nothing(env):
-    env.cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": True}), encoding="utf-8")
+    env.cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": True}), encoding="utf-8", newline="\n")
     lesson = _lesson(env, "aaaa0001")
     (env.memory / lesson.file).unlink()
     llm, git = FakeLlm(), FakeGit(env.origin)
@@ -794,7 +794,7 @@ def test_cursor_sync_never_writes_through_a_symlink(env):
 
 def test_cursor_sync_skips_a_locally_edited_copy(env):
     pre_pr = _sha(env.cursor_check)
-    env.cursor_check.write_text("my own tweak\n", encoding="utf-8")
+    env.cursor_check.write_text("my own tweak\n", encoding="utf-8", newline="\n")
     other = _write(env.webapp / ".cursor/skills/other/SKILL.md", "other\n")
     env.state.open_prs = [_merged_pr(env.cursor_check, pre_pr),
                           {**_merged_pr(other, None), "url": "u2"}]  # no recorded hash: never overwrite
@@ -1015,7 +1015,7 @@ def test_promoted_lesson_that_cannot_be_deleted_becomes_user_owned(env, monkeypa
 
 
 def test_personal_cursor_copy_divergence_is_a_note_not_a_failure(env):
-    env.cursor_alpha.write_text(SKILL.format(n="alpha").replace("old rule", "other rule"), encoding="utf-8")
+    env.cursor_alpha.write_text(SKILL.format(n="alpha").replace("old rule", "other rule"), encoding="utf-8", newline="\n")
     lesson = _lesson(env, "aaaa0001")
     llm = FakeLlm(_plan(promotions=[_promote("personal:alpha", [lesson.id])]),
                   edits={"personal:alpha": _edit()})
@@ -1443,3 +1443,19 @@ def test_the_weekly_plan_sees_which_lessons_block(env):
     lesson = _lesson(env, "aaaa0001")
     lesson.block = True
     assert "блокирует: да" in consolidate.build_plan_prompt(env.cfg, [lesson], set(), {}, {}, [])
+
+
+def test_folder_lessons_only_go_to_personal_skills(env):
+    # a folder outside git has no repository to open a PR in, nor do its lessons belong in another one
+    folder = env.tmp / "work"
+    env.cfg = replace(env.cfg, folders=(folder,))
+    lesson = _lesson(env, "aaaa0003", project=folder)
+    plan = _plan(promotions=[_promote("repo:webapp:check-logic", [lesson.id])])
+    git = FakeGit(env.origin)
+    summary = _run(env, FakeLlm(plan, edits={"repo:webapp:check-logic": _edit()}), git)
+    assert "prepare_worktree" not in git.names() and summary["prs"] == []
+    assert lesson.status == "live"
+    assert _invalid(summary) == [(f"promotion lesson {lesson.id}", "a folder project's lesson goes to personal skills only")]
+    summary = _run(env, FakeLlm(_plan(promotions=[_promote("personal:alpha", [lesson.id])]),
+                                edits={"personal:alpha": _edit()}), force=True)
+    assert lesson.status == "promoted"

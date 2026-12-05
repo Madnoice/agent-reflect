@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import re
+import shutil
 import sys
+import tempfile
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from agent_reflect import i18n
-from agent_reflect.projects import sanitize
+from agent_reflect.projects import IS_WINDOWS, sanitize, under
 
 # A consolidate run's id: its start time, also the name of its backup folders.
 RUN_ID_FORMAT = "%Y%m%dT%H%M%S"
@@ -39,9 +41,13 @@ class UserSettings:
     language: str = "auto"
     # the weekly run's worktree stays after it opens a PR (or fails to): see Config.keep_worktrees
     keep_worktrees: bool = True
+    # the claude to run, when it is not where the official installer puts it nor on PATH (resolve_claude_bin)
+    claude_bin: Path | None = None
+    # folders outside git whose sessions are projects too (Config.folder_for)
+    folders: tuple[Path, ...] = ()
 
 
-_USER_KEYS = {"repos", "upstream", "cursor_repos", "cursor_sync", "language", "keep_worktrees"}
+_USER_KEYS = {"repos", "upstream", "cursor_repos", "cursor_sync", "language", "keep_worktrees", "claude_bin", "folders"}
 
 
 def user_config_path(home: Path) -> Path:
@@ -49,12 +55,29 @@ def user_config_path(home: Path) -> Path:
     return home / ".config" / "agent-reflect" / "config.toml"
 
 
-def _repo_path(path: Path, name: str, value: object, home: Path) -> Path:
+def _abs_path(path: Path, key: str, value: object, home: Path) -> Path:
     if isinstance(value, str) and (value == "~" or value.startswith("~/")):
         return home / value[2:]
     if isinstance(value, str) and Path(value).is_absolute():
         return Path(value)
-    raise ConfigError(f"{path}: repos.{name} must be an absolute path or start with ~/")
+    raise ConfigError(f"{path}: {key} must be an absolute path or start with ~/")
+
+
+def resolve_claude_bin(home: Path, configured: Path | None, which=shutil.which, windows: bool = IS_WINDOWS) -> Path:
+    """The claude to run: the configured one, else where the official installer puts it, else the one on PATH.
+
+    On Windows only a claude.exe on PATH will do: npm's claude.cmd starts only through a shell. With none of
+    them the installer's place is still the answer, so the failure to start names the path it looked at.
+    """
+    if configured is not None:
+        return configured
+    local = home / ".local" / "bin" / ("claude.exe" if windows else "claude")
+    if local.exists():
+        return local
+    found = which("claude")
+    if found and (not windows or found.lower().endswith(".exe")):
+        return Path(found)
+    return local
 
 
 def _names(path: Path, key: str, value: object) -> list[str]:
@@ -63,7 +86,7 @@ def _names(path: Path, key: str, value: object) -> list[str]:
     return value
 
 
-def load_user_settings(path: Path, home: Path) -> UserSettings:
+def load_user_settings(path: Path, home: Path, windows: bool = IS_WINDOWS) -> UserSettings:
     if not path.exists():
         return UserSettings(repos={})
     try:
@@ -76,7 +99,10 @@ def load_user_settings(path: Path, home: Path) -> UserSettings:
     raw_repos = data.get("repos", {})
     if not isinstance(raw_repos, dict):
         raise ConfigError(f"{path}: [repos] must be a table of name = path")
-    repos = {name: _repo_path(path, name, value, home) for name, value in raw_repos.items()}
+    if raw_repos and windows:
+        raise ConfigError(f"{path}: [repos] is not supported on Windows yet: the weekly PRs into repositories "
+                          f"run on macOS, Linux and WSL; remove [repos] (and upstream, cursor_repos)")
+    repos = {name: _abs_path(path, f"repos.{name}", value, home) for name, value in raw_repos.items()}
     raw_upstream = data.get("upstream", [])
     if not isinstance(raw_upstream, list):
         raise ConfigError(f"{path}: upstream must be an array of tables ([[upstream]])")
@@ -102,13 +128,34 @@ def load_user_settings(path: Path, home: Path) -> UserSettings:
     keep_worktrees = data.get("keep_worktrees", True)
     if not isinstance(keep_worktrees, bool):
         raise ConfigError(f"{path}: keep_worktrees must be true or false")
+    claude_bin = data.get("claude_bin")
+    if claude_bin is not None:
+        claude_bin = _abs_path(path, "claude_bin", claude_bin, home)
+    folders = _folders(path, data.get("folders", []), home, windows)
     return UserSettings(repos=repos, upstream_sources=tuple(upstream),
                         cursor_repos=frozenset(cursor_repos), cursor_sync=cursor_sync, language=language,
-                        keep_worktrees=keep_worktrees)
+                        keep_worktrees=keep_worktrees, claude_bin=claude_bin, folders=folders)
 
 
-# Scratch places a session may run in; a repository there is never a project.
-TEMP_DIRS = (Path("/tmp"), Path("/private/tmp"), Path("/var/folders"), Path("/private/var/folders"))
+def _folders(path: Path, value: object, home: Path, windows: bool) -> tuple[Path, ...]:
+    """The listed folders, each absolute; one in a scratch dir or Claude's own tree would never be a project."""
+    if not isinstance(value, list):
+        raise ConfigError(f"{path}: folders must be a list of absolute paths")
+    folders = tuple(_abs_path(path, "folders", v, home) for v in value)
+    scratch = (*temp_dirs(windows), home / ".claude")
+    for folder in folders:
+        if any(under(str(folder), str(d), windows) for d in scratch):
+            raise ConfigError(f"{path}: folders: {folder} is in a scratch dir or in ~/.claude, never a project")
+    return folders
+
+
+def temp_dirs(windows: bool = IS_WINDOWS) -> tuple[Path, ...]:
+    """Scratch places a session may run in; a repository there is never a project. On Windows also %TEMP%."""
+    posix = (Path("/tmp"), Path("/private/tmp"), Path("/var/folders"), Path("/private/var/folders"))
+    return (*posix, Path(tempfile.gettempdir())) if windows else posix
+
+
+TEMP_DIRS = temp_dirs()
 
 
 @dataclass(frozen=True)
@@ -160,6 +207,18 @@ class Config:
     # since, an unpublished one is replaced by the next run. Off, it is removed at once. A worktree
     # the run applied nothing in goes either way: it holds nothing.
     keep_worktrees: bool = True
+    # folders outside git whose sessions are projects too, each rooted where the session started:
+    # Claude Code keys the memory of a session outside git by that folder
+    folders: tuple[Path, ...] = ()
+
+    def folder_for(self, cwd: str) -> Path | None:
+        """The nearest listed folder `cwd` is in, or None."""
+        hits = [folder for folder in self.folders if under(cwd, str(folder))]
+        return max(hits, key=lambda folder: len(str(folder)), default=None)
+
+    def is_folder_project(self, root: str) -> bool:
+        """True for a project root in a listed folder with no git of its own: a repository there stays one."""
+        return self.folder_for(root) is not None and not (Path(root) / ".git").exists()
 
     @property
     def home(self) -> Path:
@@ -209,7 +268,7 @@ class Config:
     @property
     def sandbox_dir(self) -> Path:
         """The model's cwd: outside every git tree, so no repo's CLAUDE.md or settings load."""
-        caches = "Library/Caches" if sys.platform == "darwin" else ".cache"
+        caches = "AppData/Local" if IS_WINDOWS else "Library/Caches" if sys.platform == "darwin" else ".cache"
         return self.home / caches / "agent-reflect/sandbox"
 
     @property
@@ -245,12 +304,23 @@ class Config:
     def venv_bin(self) -> Path:
         return self.repo_dir / ".venv" / "bin" / "agent-reflect"
 
+    @property
+    def venv_pythonw(self) -> Path:
+        """The venv's windowless interpreter on Windows: what Task Scheduler starts."""
+        return self.repo_dir / ".venv" / "Scripts" / "pythonw.exe"
+
+    def venv_python(self, windows: bool | None = None) -> Path:
+        """The venv's interpreter: `.venv\\Scripts\\python.exe` on Windows, `.venv/bin/python` elsewhere."""
+        if (sys.platform == "win32") if windows is None else windows:
+            return self.repo_dir / ".venv" / "Scripts" / "python.exe"
+        return self.repo_dir / ".venv" / "bin" / "python"
+
     @classmethod
     def _build(cls, repo_dir: Path, home: Path, user: UserSettings,
-               temp_dirs: tuple[Path, ...] = TEMP_DIRS) -> "Config":
+               temp_dirs: tuple[Path, ...] = TEMP_DIRS, claude_bin: Path | None = None) -> "Config":
         return cls(
             repo_dir=repo_dir,
-            claude_bin=home / ".local/bin/claude",
+            claude_bin=claude_bin or home / ".local/bin/claude",
             projects_dir=home / ".claude/projects",
             claude_settings=home / ".claude/settings.json",
             personal_skills_dir=home / ".claude/skills",
@@ -262,6 +332,7 @@ class Config:
             cursor_sync=user.cursor_sync,
             language=i18n.resolve(user.language),
             keep_worktrees=user.keep_worktrees,
+            folders=user.folders,
         )
 
     @classmethod
@@ -269,7 +340,8 @@ class Config:
         """The real run's config: home-based paths plus the user's config file (ConfigError if unusable)."""
         home = Path.home()
         user = load_user_settings(settings_path or user_config_path(home), home)
-        return cls._build(Path(__file__).resolve().parents[1], home, user)
+        return cls._build(Path(__file__).resolve().parents[1], home, user,
+                          claude_bin=resolve_claude_bin(home, user.claude_bin))
 
     @classmethod
     def under(cls, root: Path) -> "Config":

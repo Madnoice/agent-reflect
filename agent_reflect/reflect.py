@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
 from collections import Counter
 from dataclasses import dataclass, replace
@@ -14,7 +15,7 @@ from agent_reflect.config import Config
 from agent_reflect.guard_hook import shell_text
 from agent_reflect.ledger import Lesson, State, normalize_cue, parse_ts, snapshot_baseline
 from agent_reflect.llm import LlmError, run_structured, take_spent
-from agent_reflect.projects import memory_dir_for, resolve_project_root
+from agent_reflect.projects import canonical_root, memory_dir_for, resolve_project_root, under
 from agent_reflect.memory import (
     MemoryIndexError,
     MemoryWriteError,
@@ -383,10 +384,12 @@ def valid_trigger(segment: Segment, trigger: str) -> tuple[str, str]:
         return "", f"not a regex: {exc}"
     if pattern.search("") or pattern.search("ls"):
         return "", "matches any command"
-    failing = [shell_text(s.command) for s in segment.signals if s.kind in _FAILING and s.command]
+    failing = [shell_text(s.command, s.tool == "PowerShell") for s in segment.signals
+               if s.kind in _FAILING and s.command]
     if not any(pattern.search(c) for c in failing):
         return "", "matches no failing command of the segment"
-    if any(pattern.search(shell_text(s.command)) for s in segment.signals if s.kind == "recovery" and s.command):
+    if any(pattern.search(shell_text(s.command, s.tool == "PowerShell")) for s in segment.signals
+           if s.kind == "recovery" and s.command):
         return "", "matches the command that worked"
     return trigger, ""
 
@@ -828,13 +831,32 @@ def project_for(cfg: Config, cwd: str | None, noted: str | None = None) -> Path 
 
     Git answers for the folder the session started in. When that folder is gone (a worktree
     removed before the night), `noted` answers: the root the session-start hook wrote down.
+    Outside git, a folder in one the config lists is a project of its own, as Claude Code keys its memory.
     """
     root = resolve_project_root(cwd)
     if root is None and noted:
-        root = Path(noted)
+        root = Path(canonical_root(noted))
+    if root is None and cwd and _outside_git_in_a_folder(cfg, cwd):
+        root = Path(canonical_root(cwd))
     if root is None or any(Path(root).is_relative_to(d) for d in cfg.no_project_roots):
         return None
     return root
+
+
+def _outside_git_in_a_folder(cfg: Config, cwd: str) -> bool:
+    """True for a folder still there, in one the config lists, with no repository at it or above it up to
+    that folder. A folder gone since, or a repository git did not answer for (git missing, "dubious
+    ownership"), would make a project whose memory no session loads."""
+    folder = cfg.folder_for(cwd)
+    if folder is None or not os.path.isdir(cwd):
+        return False
+    here = Path(cwd)
+    for place in (here, *here.parents):
+        if not under(str(place), str(folder)):
+            break
+        if (place / ".git").exists():
+            return False
+    return True
 
 
 @dataclass
@@ -926,7 +948,7 @@ def _after_showing(lesson: Lesson, segment: Segment, sig: Signal) -> bool:
     if not lesson.trigger or not sig.command:
         return False
     try:
-        if not re.search(lesson.trigger, shell_text(sig.command)):
+        if not re.search(lesson.trigger, shell_text(sig.command, sig.tool == "PowerShell")):
             return False
     except re.error:
         return False
@@ -971,7 +993,7 @@ def _trigger_matches(lesson: Lesson, segment: Segment) -> list[tuple[str, str, S
         if sig.kind not in _FAILING or not sig.command:
             continue
         for pattern, on_output, note in checks:
-            text = sig.text if on_output else shell_text(sig.command)
+            text = sig.text if on_output else shell_text(sig.command, sig.tool == "PowerShell")
             m = pattern.search(text) if text else None
             if m is None:
                 continue
@@ -980,7 +1002,8 @@ def _trigger_matches(lesson: Lesson, segment: Segment) -> list[tuple[str, str, S
             else:
                 # the command, and the output where the pattern matched: a long log's error is often at its end
                 shown = squash(text[max(0, m.start() - 40):m.end() + 40])[:120]
-                found.append((f"[{n}] {squash(shell_text(sig.command))[:80]} → …{shown}…", note, sig))
+                found.append((f"[{n}] {squash(shell_text(sig.command, sig.tool == 'PowerShell'))[:80]} → …{shown}…",
+                              note, sig))
             break
     return found
 

@@ -25,7 +25,7 @@ NOW = datetime(2026, 10, 25, 4, 30, 0, tzinfo=timezone.utc)
 
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
-                          text=True).stdout
+                          encoding="utf-8").stdout
 
 
 def _commit(repo: Path, rel: str, text: str, message: str) -> str:
@@ -437,6 +437,7 @@ def test_a_candidate_file_that_cannot_be_written_keeps_the_mark(cfg):
 # -- config and digest ------------------------------------------------------------
 
 
+@pytest.mark.skipif(os.name == "nt", reason="[repos] is refused on Windows")
 def test_the_watched_test_rules_come_from_the_user_config(tmp_path):
     settings = tmp_path / "config.toml"
     settings.write_text('[repos]\nwebapp = "/r/webapp"\n\n[[upstream]]\nrepo = "webapp"\n'

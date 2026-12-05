@@ -9,7 +9,8 @@ an error is shown once a session: the agent edits the same file many times and m
 error again while it works on it, and the reminder is about the work, not the call.
 
 Stands alone on purpose (stdlib only, no import of the package): Claude Code starts it before
-every shell command and every edit, and after every shell command. The text is added as
+every shell command (Bash, or PowerShell on Windows) and every edit, and after every shell command,
+under /usr/bin/python3 or, on Windows, the venv's python.exe -I -S. The text is added as
 context beside the tool's result, and each showing is one line in the fires log, which the
 nightly run counts. It refuses a command only when it matches a lesson the user made blocking
 (`agent-reflect guard block`). Any failure here is silent, so a broken rules file can never stop a tool.
@@ -25,13 +26,20 @@ import time
 GUARD_DIR = os.environ.get("AGENT_REFLECT_GUARD_DIR") or os.path.expanduser("~/.claude/agent-reflect")
 RULES_NAME = "guard-rules.json"
 FIRES_NAME = "guard-fires.jsonl"
+ERROR_RULES_MARK = "guard-error-rules"  # there while some rule is over an error (agent_reflect.guard.sync)
 SHOWN_MAX = 3  # rules one call can bring up
 EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path"}
+SHELL_TOOLS = ("Bash", "PowerShell")  # PowerShell: Claude Code for Windows, its command in tool_input.command
+# Claude Code for Windows gives backslashed paths with the drive letter in either case: compared there by
+# slash and without case, as agent_reflect.projects does (this file imports no package)
+WINDOWS = os.name == "nt"
 USER_PREFIX = "user:"
 _FIRES_TAIL = 262_144  # of the fires log read to see what this session was already shown
 _OUTPUT_EDGE = 10_000  # of a long output, its start and its end are matched: errors print at either
 # a command that prints files or history: what it shows is no error of its own (as transcript._reads_files)
 _READERS = frozenset({"cat", "head", "tail", "less", "grep", "rg"})
+# and for the PowerShell tool also its own names and aliases, in any case
+_PS_READERS = _READERS | {"get-content", "gc", "type", "select-string", "sls"}
 _GIT_READERS = frozenset({"diff", "show", "log"})
 _LEADING_CD_RE = re.compile(r"""\s*cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*&&\s*""")
 # what shows that a shell command failed although the tool did not say so (as transcript._SILENT_RE)
@@ -57,24 +65,38 @@ _BLOCK_TAIL = ("Перепиши команду по уроку. Если уро
                "снять блок может только он, в своём терминале: {unblock}.")
 
 
-def shell_text(command: str) -> str:
-    """The command without the bodies of its heredocs."""
-    return _HEREDOC_RE.sub(lambda m: m.group(1), command)
+# a PowerShell here-string: what follows `@'` (or `@"`) ending a line, up to `'@` starting one, is text
+_HERE_STRING_RE = re.compile(r"""@(['"])[ \t]*\r?\n.*?\r?\n[ \t]*\1@""", re.S)
 
 
-def matching(rules: list, on: str, text: str, transcript: str, cwd: str) -> list[dict]:
+def shell_text(command: str, powershell: bool = False) -> str:
+    """The command without the bodies of its heredocs, and for PowerShell of its here-strings."""
+    text = _HEREDOC_RE.sub(lambda m: m.group(1), command)
+    return _HERE_STRING_RE.sub(lambda m: "@" + m.group(1) * 2 + "@", text) if powershell else text
+
+
+def path_text(path: str, windows: bool | None = None) -> str:
+    """A file's path as path triggers see it: with `/` on Windows too."""
+    return path.replace("\\", "/") if (WINDOWS if windows is None else windows) else path
+
+
+def matching(rules: list, on: str, text: str, transcript: str, cwd: str, windows: bool | None = None) -> list[dict]:
     """The rules for `on` of this session's project (or of every project) whose pattern the text matches."""
+    windows = WINDOWS if windows is None else windows
+    key = (lambda s: path_text(s, True).casefold()) if windows else (lambda s: s)
+    transcript, cwd = key(transcript), key(cwd)
+    flags = re.IGNORECASE if windows and on == "path" else 0
     hits = []
     for rule in rules:
         if not isinstance(rule, dict) or rule.get("on", "command") != on:
             continue
-        slug, project = str(rule.get("slug", "")), str(rule.get("project", ""))
+        slug, project = key(str(rule.get("slug", ""))), key(str(rule.get("project", "")))
         in_project = rule.get("all") is True or (bool(slug) and f"/projects/{slug}/" in transcript) or (
             bool(project) and (cwd == project or cwd.startswith(project + "/")))
         if not in_project:
             continue
         try:
-            if re.search(str(rule.get("pattern", "")), text):
+            if re.search(str(rule.get("pattern", "")), text, flags):
                 hits.append(rule)
         except re.error:
             continue
@@ -86,14 +108,14 @@ def failed_quietly(text: str) -> bool:
     return _SILENT_RE.search(text[:_SILENT_SCAN_MAX]) is not None
 
 
-def reads_files(command: str) -> bool:
+def reads_files(command: str, powershell: bool = False) -> bool:
     """True when the command's first word (after a leading `cd … &&`) prints files or history."""
     m = _LEADING_CD_RE.match(command)
     words = command[m.end() if m else 0:].split()
     if not words:
         return False
     first, rest = words[0].rsplit("/", 1)[-1], words[1:]
-    if first in _READERS:
+    if (first.casefold() in _PS_READERS) if powershell else (first in _READERS):
         return True
     if first == "sed":
         return rest[:1] == ["-n"]
@@ -173,22 +195,25 @@ def render_block(blocking: list[dict]) -> str:
 
 def main() -> int:
     try:
-        data = json.load(sys.stdin)
+        data = json.loads(sys.stdin.buffer.read().decode("utf-8-sig", errors="replace"))  # as session_hook
         tool, tool_input = data.get("tool_name"), data.get("tool_input") or {}
         event = data.get("hook_event_name") or "PreToolUse"
-        command = tool_input.get("command") if tool == "Bash" and isinstance(tool_input, dict) else None
+        if event in AFTER_EVENTS and WINDOWS and not os.path.exists(os.path.join(GUARD_DIR, ERROR_RULES_MARK)):
+            return 0  # no rule is over an error; elsewhere a shell test in settings.json stops before Python
+        command = tool_input.get("command") if tool in SHELL_TOOLS and isinstance(tool_input, dict) else None
         if event in AFTER_EVENTS:
-            if tool != "Bash":
+            if tool not in SHELL_TOOLS:
                 return 0
             on, text = "error", output_text(data)
-            if event == "PostToolUse" and ((isinstance(command, str) and reads_files(command))
+            if event == "PostToolUse" and ((isinstance(command, str) and reads_files(command, powershell=tool == "PowerShell"))
                                            or not failed_quietly(text)):
                 return 0  # it worked, or it printed what it read: as the night, no failure of its own
-        elif tool == "Bash":
+        elif tool in SHELL_TOOLS:
             on, text = "command", tool_input.get("command")
-            text = shell_text(text) if isinstance(text, str) else text
+            text = shell_text(text, tool == "PowerShell") if isinstance(text, str) else text
         elif tool in EDIT_TOOLS:
             on, text = "path", tool_input.get(EDIT_TOOLS[tool])
+            text = path_text(text) if isinstance(text, str) else text
         else:
             return 0
         if not isinstance(text, str) or not text:
@@ -219,7 +244,9 @@ def main() -> int:
                    "permissionDecisionReason": render_block(blocking)}
         else:
             out = {"hookEventName": event, "additionalContext": render(hits, on)}
-        print(json.dumps({"hookSpecificOutput": out}, ensure_ascii=False))
+        # in UTF-8, as Claude Code reads it, whatever Python's stdout would take (cp1252 on an English Windows)
+        sys.stdout.buffer.write((json.dumps({"hookSpecificOutput": out}, ensure_ascii=False) + "\n").encode("utf-8"))
+        sys.stdout.flush()
     except Exception:
         return 0
     return 0

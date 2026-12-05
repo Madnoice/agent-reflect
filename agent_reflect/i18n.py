@@ -6,6 +6,7 @@ What the model or the agent reads (prompts, lesson files, the guard hook) is not
 """
 from __future__ import annotations
 
+import locale
 import os
 import plistlib
 from collections.abc import Mapping
@@ -77,8 +78,27 @@ def _language_of(tag: object) -> str | None:
     return tag.strip().replace("-", "_").split("_")[0].split(".")[0].lower() or None
 
 
+def ui_lcid(windows: bool = os.name == "nt") -> int | None:
+    """The language id Windows shows itself in (GetUserDefaultUILanguage); off Windows, or with no ctypes, None."""
+    if not windows:
+        return None
+    try:
+        import ctypes
+
+        return ctypes.windll.kernel32.GetUserDefaultUILanguage()
+    except (ImportError, AttributeError, OSError):  # a Python built without _ctypes; no windll
+        return None
+
+
+def windows_ui_language(lcid: int | None = None) -> str | None:
+    """The language Windows shows itself in (or the one of `lcid`); off Windows None."""
+    lcid = ui_lcid() if lcid is None else lcid
+    return _language_of(locale.windows_locale.get(lcid)) if lcid is not None else None
+
+
 def system_language(environ: Mapping[str, str] | None = None, prefs: Path | None = None) -> str | None:
-    """The system's first language (macOS preferences, else the locale variables), whatever it is."""
+    """The system's first language (macOS preferences, else Windows' display language, else the locale
+    variables: Task Scheduler sets none of them), whatever it is."""
     environ = os.environ if environ is None else environ
     prefs = global_prefs() if prefs is None else prefs
     try:
@@ -89,6 +109,9 @@ def system_language(environ: Mapping[str, str] | None = None, prefs: Path | None
         found = _language_of(langs[0])
         if found:
             return found
+    found = windows_ui_language()
+    if found:
+        return found
     for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
         found = _language_of(environ.get(var))
         if found and found not in ("c", "posix"):

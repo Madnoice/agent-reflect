@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_reflect import guard, guard_hook
+from agent_reflect import guard, guard_hook, projects
 from agent_reflect.cli import main
 from agent_reflect.config import Config
 from agent_reflect.ledger import Lesson, State, load_state, save_state
@@ -77,6 +77,12 @@ def test_a_segment_keeps_the_files_the_agent_edited_once_each_in_order(tmp_path)
     assert seg.edited == (MOD_FILE, "/proj/notes.md", "/proj/a.ipynb")
 
 
+def test_on_windows_the_edited_files_have_slashes_as_path_triggers_see_them(tmp_path, monkeypatch):
+    monkeypatch.setattr(projects, "IS_WINDOWS", True)
+    seg = segment_of(tmp_path, [user("поправь"), call("t1", "Edit", {"file_path": r"D:\AI\openwebui\tools\x.py"})])
+    assert seg.edited == ("D:/AI/openwebui/tools/x.py",)
+
+
 def test_the_dialogue_names_the_files_edited_after_a_message(tmp_path):
     seg = segment_of(tmp_path, panel_work())
     assert seg.turns[0].after == f"Edit×2, Write×1, NotebookEdit×1 · edited: {MOD_FILE}, /proj/notes.md, /proj/a.ipynb"
@@ -136,7 +142,7 @@ def _hook(tmp_path, payload, rules=None):
     guard_dir.mkdir(exist_ok=True)
     if rules is not None:
         (guard_dir / guard.RULES_NAME).write_text(json.dumps({"rules": rules}), encoding="utf-8")
-    proc = subprocess.run([sys.executable, guard_hook.__file__], input=json.dumps(payload), text=True,
+    proc = subprocess.run([sys.executable, guard_hook.__file__], input=json.dumps(payload), encoding="utf-8",
                           capture_output=True, env={"AGENT_REFLECT_GUARD_DIR": str(guard_dir), "PATH": "/usr/bin:/bin"})
     fires = guard_dir / guard.FIRES_NAME
     return proc, ([json.loads(line) for line in fires.read_text(encoding="utf-8").splitlines()]
@@ -247,7 +253,7 @@ def test_the_hook_is_wired_for_shell_commands_and_file_edits_and_an_old_entry_is
     cfg.claude_settings.write_text(json.dumps({"hooks": {"PreToolUse": [old]}}), encoding="utf-8")
     assert guard.install_hook(cfg) is True
     (entry,) = json.loads(cfg.claude_settings.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
-    assert entry["matcher"] == "^(Bash|Edit|Write|NotebookEdit)$"
+    assert entry["matcher"] == "^(Bash|PowerShell|Edit|Write|NotebookEdit)$"
     assert guard.install_hook(cfg) is False
 
 
@@ -281,6 +287,7 @@ def test_a_path_trigger_that_matches_any_file_is_refused(cli, capsys):
     assert load_state(cli.state_file).lessons["a1"].path_trigger == ""
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX project path is no absolute path on Windows")
 def test_a_rule_of_the_users_own_is_added_listed_and_removed(cli, capsys):
     assert main(["guard", "add", "phone", r"\bemulator\b", "--text", "Прогон — на телефоне."]) == 0
     (rule,) = load_state(cli.state_file).user_guards
@@ -409,7 +416,7 @@ class Model:
 def world(tmp_path, monkeypatch):
     cfg = Config.under(tmp_path)
     cfg.claude_settings.parent.mkdir(parents=True, exist_ok=True)
-    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}))
+    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}), encoding="utf-8")
     root = tmp_path / "proj"
     root.mkdir()
     monkeypatch.setattr(reflect, "resolve_project_root", lambda cwd: root if cwd else None)
@@ -693,6 +700,7 @@ def test_staged_lists_what_waits_with_its_evidence_and_the_command(shelf, capsys
     assert "agent-reflect approve wait0001" in out and "live0001" not in out
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX project path is no absolute path on Windows")
 def test_a_retired_lesson_comes_back_when_its_mistake_repeats_in_another_session(shelf, tmp_path):
     from agent_reflect.reflect import apply_verdict as apply
     main(["retire", "live0001"])

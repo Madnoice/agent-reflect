@@ -60,7 +60,7 @@ def _index(memory_dir: Path) -> None:
     text = "\n".join(auto + ["я" * 4_205] + ["x"] * 110) + "\n"
     text = text.replace("x", "x" * (16_209 - len(text) + 1), 1)
     memory_dir.mkdir(parents=True, exist_ok=True)
-    (memory_dir / "MEMORY.md").write_text(text, encoding="utf-8")
+    (memory_dir / "MEMORY.md").write_text(text, encoding="utf-8", newline="\n")
     assert (memory_dir / "MEMORY.md").stat().st_size == 20_414
 
 

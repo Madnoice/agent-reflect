@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from agent_reflect import skills
+from agent_reflect import fsutil, skills
 from agent_reflect.config import RUN_ID_FORMAT, Config, is_run_id
 from agent_reflect.ledger import Lesson, State, parse_ts
 from agent_reflect.memory import (
@@ -55,7 +55,7 @@ def _write_json(path: Path, data) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=2)
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)

@@ -95,7 +95,7 @@ def test_read_index_text_and_errors(tmp_path):
     import pytest
 
     assert read_index(tmp_path) == ""
-    (tmp_path / "MEMORY.md").write_text("# Memory Index\n", encoding="utf-8")
+    (tmp_path / "MEMORY.md").write_text("# Memory Index\n", encoding="utf-8", newline="\n")
     assert read_index(tmp_path) == "# Memory Index\n"
     (tmp_path / "MEMORY.md").write_bytes(b"\xff\xfe")
     with pytest.raises(MemoryIndexError):
@@ -124,7 +124,7 @@ def test_capacity_auto_cap(tmp_path):
 def test_capacity_total_line_limit(tmp_path):
     cfg = _cfg(tmp_path)
     body = "".join(f"- [u{i}.md](u{i}.md) — x\n" for i in range(188))
-    (tmp_path / "MEMORY.md").write_text("# Memory Index\n\n" + body, encoding="utf-8")  # 190 lines
+    (tmp_path / "MEMORY.md").write_text("# Memory Index\n\n" + body, encoding="utf-8", newline="\n")  # 190 lines
     assert not has_capacity(tmp_path, cfg, "- [auto_c.md](auto_c.md) — c")
 
 
@@ -134,7 +134,7 @@ def test_capacity_missing_index_ok(tmp_path):
 
 def test_capacity_char_limit(tmp_path):
     cfg = _cfg(tmp_path, index_char_limit=100)
-    (tmp_path / "MEMORY.md").write_text("# Memory Index\n\n" + "x" * 70 + "\n", encoding="utf-8")
+    (tmp_path / "MEMORY.md").write_text("# Memory Index\n\n" + "x" * 70 + "\n", encoding="utf-8", newline="\n")
     assert not has_capacity(tmp_path, cfg, "y" * 30)
     assert has_capacity(tmp_path, cfg, "y" * 5)
     assert has_capacity(tmp_path, cfg, "y" * 12)  # 87 + 12 + its newline = 100
@@ -143,7 +143,7 @@ def test_capacity_char_limit(tmp_path):
 
 def test_is_user_entry(tmp_path):
     user = tmp_path / "user.md"
-    user.write_text("---\nname: u\nmetadata:\n  type: user\n---\n\nbody\n", encoding="utf-8")
+    user.write_text("---\nname: u\nmetadata:\n  type: user\n---\n\nbody\n", encoding="utf-8", newline="\n")
     write_lesson(tmp_path, _lesson(tmp_path))
     assert is_user_entry(user)
     assert not is_user_entry(tmp_path / "auto_ab12cd34.md")
@@ -183,13 +183,13 @@ def test_sync_ownership_ignores_other_statuses(tmp_path):
 
 def test_autodream_disabled(tmp_path):
     p = tmp_path / "settings.json"
-    p.write_text(json.dumps({"autoDreamEnabled": False}), encoding="utf-8")
+    p.write_text(json.dumps({"autoDreamEnabled": False}), encoding="utf-8", newline="\n")
     assert autodream_disabled(p)
-    p.write_text(json.dumps({"other": 1}), encoding="utf-8")
+    p.write_text(json.dumps({"other": 1}), encoding="utf-8", newline="\n")
     assert not autodream_disabled(p)
-    p.write_text(json.dumps({"autoDreamEnabled": True}), encoding="utf-8")
+    p.write_text(json.dumps({"autoDreamEnabled": True}), encoding="utf-8", newline="\n")
     assert not autodream_disabled(p)
-    p.write_text("{broken", encoding="utf-8")
+    p.write_text("{broken", encoding="utf-8", newline="\n")
     assert not autodream_disabled(p)
     assert not autodream_disabled(tmp_path / "missing.json")
 
@@ -248,13 +248,13 @@ def test_is_user_entry_fails_safe(tmp_path):
     bad.write_bytes(b"\xff\xfe")
     assert is_user_entry(bad)
     top = tmp_path / "top.md"
-    top.write_text("---\nsource: agent-reflect\nname: x\n---\nbody\n", encoding="utf-8")
+    top.write_text("---\nsource: agent-reflect\nname: x\n---\nbody\n", encoding="utf-8", newline="\n")
     assert is_user_entry(top)
     body = tmp_path / "body.md"
-    body.write_text("---\nname: x\n---\n  source: agent-reflect\n", encoding="utf-8")
+    body.write_text("---\nname: x\n---\n  source: agent-reflect\n", encoding="utf-8", newline="\n")
     assert is_user_entry(body)
     nofm = tmp_path / "nofm.md"
-    nofm.write_text("metadata:\n  source: agent-reflect\n", encoding="utf-8")
+    nofm.write_text("metadata:\n  source: agent-reflect\n", encoding="utf-8", newline="\n")
     assert is_user_entry(nofm)
 
 
@@ -270,7 +270,7 @@ def test_write_lesson_refuses_bad_name_and_user_file(tmp_path):
         write_lesson(tmp_path, lesson)
     lesson = _lesson(tmp_path)
     target = tmp_path / lesson.file
-    target.write_text("---\nname: mine\n---\nuser text\n", encoding="utf-8")
+    target.write_text("---\nname: mine\n---\nuser text\n", encoding="utf-8", newline="\n")
     with pytest.raises(MemoryWriteError):
         write_lesson(tmp_path, lesson)
     assert target.read_text(encoding="utf-8").endswith("user text\n")
@@ -288,7 +288,7 @@ def test_remove_index_line_refuses_non_auto_and_keeps_prefix_siblings(tmp_path):
         "# Memory Index\n\n- [auto_x.md](auto_x.md) - a\n"
         "- [auto_x.md.bak](auto_x.md.bak) - b\n- [auto_xy.md](auto_xy.md) - c\n"
     )
-    (tmp_path / "MEMORY.md").write_text(text, encoding="utf-8")
+    (tmp_path / "MEMORY.md").write_text(text, encoding="utf-8", newline="\n")
     remove_index_line(tmp_path, "auto_x.md")
     assert (tmp_path / "MEMORY.md").read_text(encoding="utf-8") == (
         "# Memory Index\n\n- [auto_x.md.bak](auto_x.md.bak) - b\n- [auto_xy.md](auto_xy.md) - c\n"
@@ -423,7 +423,7 @@ def test_sync_ownership_deleted_index_line_is_a_rejection(tmp_path):
 
 def test_sync_ownership_deleted_line_of_edited_lesson_hands_it_over(tmp_path):
     lesson = _live(tmp_path)
-    (tmp_path / "MEMORY.md").write_text("# Memory Index\n", encoding="utf-8")
+    (tmp_path / "MEMORY.md").write_text("# Memory Index\n", encoding="utf-8", newline="\n")
     with (tmp_path / lesson.file).open("a", encoding="utf-8") as fh:
         fh.write("\nмоя правка\n")
     state = State(lessons={lesson.id: lesson})
@@ -445,7 +445,7 @@ def test_sync_ownership_unreadable_or_absent_index_changes_nothing(tmp_path):
 
 def _user_index(tmp_path, n_user: int) -> list[str]:
     lines = [f"- [user_{i}.md](user_{i}.md) — запись пользователя {i}" for i in range(n_user)]
-    (tmp_path / "MEMORY.md").write_text("# Memory Index\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
+    (tmp_path / "MEMORY.md").write_text("# Memory Index\n\n" + "\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     return lines
 
 

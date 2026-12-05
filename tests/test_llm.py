@@ -48,7 +48,7 @@ def test_argv_isolation_flags(tmp_path):
 def test_isolation_settings_disable_hooks(tmp_path):
     cfg = Config.under(tmp_path)
     ensure_isolation_files(cfg)
-    assert json.loads(cfg.isolation_settings.read_text()) == {"disableAllHooks": True,
+    assert json.loads(cfg.isolation_settings.read_text(encoding="utf-8")) == {"disableAllHooks": True,
                                                               "autoMemoryEnabled": False}
     assert cfg.sandbox_dir.is_dir()
 
@@ -167,3 +167,10 @@ def test_envelope_errors_are_scrubbed_and_bounded(tmp_path):
                 "errors": ["token ghp_" + "d" * 36, "x" * 3000]}
     msg = _exit_message(tmp_path, completed(json.dumps(envelope), 1, ""))
     assert len(msg) <= 500 and "ghp_" not in msg and "error_during_execution" in msg
+
+
+def test_a_claude_that_cannot_be_started_names_the_setting_that_points_at_it(tmp_path):
+    # on Windows there is no one install path: the error says where to tell agent-reflect
+    with pytest.raises(LlmError, match="claude_bin"):
+        run_structured(Config.under(tmp_path), "m", "p", SCHEMA, fake(FileNotFoundError(2, "No such file")),
+                       effort="low")

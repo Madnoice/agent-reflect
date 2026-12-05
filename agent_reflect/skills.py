@@ -9,6 +9,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from agent_reflect import fsutil, proc
 from agent_reflect.config import Config
 from agent_reflect.projects import GIT_TIMEOUT_S
 
@@ -123,7 +124,7 @@ def _repo_targets(cfg: Config, name: str, root: Path, run) -> list[Target]:
     return out
 
 
-def registry(cfg: Config, run=subprocess.run) -> list[Target]:
+def registry(cfg: Config, run=proc.run) -> list[Target]:
     targets = _personal_targets(cfg)
     for name, root in cfg.repos.items():
         targets.extend(_repo_targets(cfg, name, root, run))
@@ -159,7 +160,7 @@ def write_atomic(path: Path, text: str) -> None:
         with os.fdopen(fd, "wb") as f:
             f.write(text.encode("utf-8"))
         os.chmod(tmp, mode)
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -191,7 +192,7 @@ def backup(cfg: Config, run_id: str, target: Target) -> None:
     folder = _backup_dir(cfg, run_id, target.key)
     folder.mkdir(parents=True, exist_ok=True)
     manifest_path = folder / "manifest.json"
-    manifest: list[dict] = json.loads(manifest_path.read_text()) if manifest_path.exists() else []
+    manifest: list[dict] = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else []
     seen = {m["src"] for m in manifest}
     for i, src in enumerate(p for p in (target.path, target.cursor_copy) if p is not None):
         if str(src) in seen:
@@ -201,7 +202,7 @@ def backup(cfg: Config, run_id: str, target: Target) -> None:
         manifest.append({"src": str(src), "saved": str(saved)})
     tmp = manifest_path.with_suffix(".tmp")
     tmp.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    os.replace(tmp, manifest_path)
+    fsutil.replace(tmp, manifest_path)
 
 
 def rollback(cfg: Config, run_id: str) -> list[Path]:
@@ -210,7 +211,7 @@ def rollback(cfg: Config, run_id: str) -> list[Path]:
     if not run_dir.is_dir():
         return restored
     for manifest_path in sorted(run_dir.glob("*/manifest.json")):
-        for m in json.loads(manifest_path.read_text()):
+        for m in json.loads(manifest_path.read_text(encoding="utf-8")):
             src, saved = Path(m["src"]), Path(m["saved"])
             _write_atomic_bytes(src, saved.read_bytes(), saved)
             restored.append(src)
@@ -224,7 +225,7 @@ def _write_atomic_bytes(dest: Path, data: bytes, mode_from: Path) -> None:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
         os.chmod(tmp, mode)
-        os.replace(tmp, dest)
+        fsutil.replace(tmp, dest)
     except BaseException:
         try:
             os.unlink(tmp)

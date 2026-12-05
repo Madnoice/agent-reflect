@@ -15,13 +15,12 @@ written for a folder that is not a linked worktree (the main checkout, a subfold
 outside git): that folder will answer the night as well as it answers now.
 
 Stands alone on purpose (stdlib only, no import of the package), as the guard hook does: it runs
-under /usr/bin/python3 before every session. It prints nothing, since what a SessionStart hook prints
+under /usr/bin/python3 (on Windows, the venv's python.exe -I -S) before every session. It prints nothing, since what a SessionStart hook prints
 goes into the session's context, and any failure here is silent. The append holds the same lock the
 nightly compaction takes, so a line written while the log is being rewritten is not lost.
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import subprocess
@@ -31,6 +30,7 @@ import time
 DEFAULT_DIR = os.path.expanduser("~/.claude/agent-reflect")
 ROOTS_NAME = "session-roots.jsonl"
 LOCK_NAME = "session-roots.lock"
+_LOCK_TRIES = 200  # 10 s of 50 ms waits on Windows; the hook itself is stopped at 5
 GIT_TIMEOUT_S = 3  # the hook itself is stopped at 5
 CONTINUED = ("resume", "compact")  # the same session going on: its start is already noted
 
@@ -40,7 +40,8 @@ def linked_worktree_root(cwd: str):
     try:
         proc = subprocess.run(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-dir",
                                "--git-common-dir"],
-                              capture_output=True, text=True, check=False, timeout=GIT_TIMEOUT_S)
+                              capture_output=True, encoding="utf-8", errors="replace", check=False,
+                              timeout=GIT_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         return None
     lines = (proc.stdout or "").strip().split("\n")
@@ -50,12 +51,35 @@ def linked_worktree_root(cwd: str):
     # in the main checkout (and any subfolder of it) the two are the same .git
     if git_dir == common or not common.endswith("/.git") or len(common) <= len("/.git"):
         return None
-    return common[: -len("/.git")]
+    root = common[: -len("/.git")]
+    if len(root) == 2 and root[1] == ":":  # a repository at a drive's root: "D:" alone is relative
+        root += "/"
+    return os.path.normpath(root)  # git says C:/x on Windows, whose paths are C:\x
+
+
+def wait_for_lock(fd: int) -> None:
+    """Hold the session-roots lock, as agent_reflect.lock does with blocking=True (this file imports no package)."""
+    if os.name != "nt":
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return
+    import msvcrt
+
+    for _ in range(_LOCK_TRIES):
+        os.lseek(fd, 0, os.SEEK_SET)
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return
+        except OSError:
+            time.sleep(0.05)
+    raise OSError("the session-roots lock was never free")
 
 
 def main() -> int:
     try:
-        data = json.loads(sys.stdin.read())
+        # UTF-8 whatever the locale (cp1251 on a Russian Windows); a pipe from PowerShell puts a BOM in front
+        data = json.loads(sys.stdin.buffer.read().decode("utf-8-sig", errors="replace"))
         session, transcript, cwd = data.get("session_id"), data.get("transcript_path"), data.get("cwd")
         if not all(isinstance(v, str) and v for v in (session, transcript, cwd)):
             return 0
@@ -68,8 +92,8 @@ def main() -> int:
         os.makedirs(hook_dir, exist_ok=True)
         record = {"session": session, "transcript": transcript, "cwd": cwd, "root": root,
                   "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-        with open(os.path.join(hook_dir, LOCK_NAME), "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with open(os.path.join(hook_dir, LOCK_NAME), "a", encoding="utf-8") as lock:
+            wait_for_lock(lock.fileno())
             with open(os.path.join(hook_dir, ROOTS_NAME), "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(record, ensure_ascii=False) + "\n")
     except Exception:

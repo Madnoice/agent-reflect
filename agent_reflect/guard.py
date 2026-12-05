@@ -16,13 +16,14 @@ import re
 import tempfile
 from pathlib import Path
 
+from agent_reflect import fsutil, host
 from agent_reflect.config import Config
 from agent_reflect.ledger import State
 from agent_reflect.projects import sanitize
 from agent_reflect.promptkit import squash
 
 RULES_NAME = "guard-rules.json"
-# there while some rule is over an error: the after-Bash hook starts Python only then
+# there while some rule is over an error: the hook after a shell command goes on only then
 ERROR_RULES_MARK = "guard-error-rules"
 FIRES_NAME = "guard-fires.jsonl"
 # a lesson the agent has in its index, or one already moved into a skill: both are trusted
@@ -33,19 +34,33 @@ FIRE_TIMES_MAX = 20
 TRIGGER_MAX = 200
 HOOK_MARK = "agent_reflect/guard_hook.py"  # what tells our entry in settings.json from the user's
 SESSION_HOOK_MARK = "agent_reflect/session_hook.py"
-HOOK_MATCHER = "^(Bash|Edit|Write|NotebookEdit)$"
+# the hooks' Python on Windows: no PYTHON* variables or user site, no site at all, UTF-8 pipes (43 ms a start)
+HOOK_PYTHON_FLAGS = ("-I", "-S", "-X", "utf8")
+# what that Python runs: the script, and exit 0 whatever happens, as `2>/dev/null || true` does elsewhere. With
+# no shell python.exe exits 2 when the script is missing (a checkout of a commit without it), and Claude Code
+# reads 2 from a PreToolUse hook as "deny" for every tool call. One line: the command line carries it as an arg.
+HOOK_LAUNCHER = ("import os,runpy,sys;sys.exit=lambda *a:None;sys.excepthook=lambda *a:os._exit(0);"
+                 "os.path.isfile(sys.argv[1]) and runpy.run_path(sys.argv[1],run_name='__main__')")
+HOOK_MATCHER = "^(Bash|PowerShell|Edit|Write|NotebookEdit)$"
 # after a shell command: what it printed is matched against the error triggers
 AFTER_EVENTS = ("PostToolUse", "PostToolUseFailure")
-AFTER_MATCHER = "^Bash$"
+AFTER_MATCHER = "^(Bash|PowerShell)$"
 ON = ("command", "path", "error")
 USER_PREFIX = "user:"  # the id of a rule the user added by hand, in the rules file and the fires log
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 # paths no trigger may match: one that does says nothing about which file it is
 _ANY_FILE = ("/Users/x/project/README.md", "/tmp/notes.txt", "/Users/x/project/src/main.py")
+# and on Windows, as the hook sees them there: with `/`, matched without case
+_ANY_WINDOWS_FILE = ("C:/Users/x/project/README.md", "D:/notes.txt", "C:/Users/x/AppData/Local/Temp/notes.txt")
 # what any failure prints: an error trigger that matches one of these says nothing about which mistake it is
 _ANY_FAILURE = ("", "error", "Error: failed", "failed", "Exit code 1", "Traceback (most recent call last):",
                 "command failed with exit code 2", "Permission denied", "No such file or directory",
-                "command not found", "fatal: not a git repository")
+                "command not found", "fatal: not a git repository",
+                # what PowerShell prints around any failed command
+                "x : The term 'x' is not recognized as the name of a cmdlet, function, script file, or operable program.",
+                "At line:1 char:1", "    + CategoryInfo          : ObjectNotFound: (x:String) [], CommandNotFoundException",
+                "    + FullyQualifiedErrorId : CommandNotFoundException",
+                "Cannot find path 'C:\\x' because it does not exist.")
 
 
 def matches_any_failure(pattern: re.Pattern) -> bool:
@@ -61,6 +76,19 @@ def hook_command(cfg: Config, mark: str = HOOK_MARK) -> str:
     return f'/usr/bin/python3 "{script}" 2>/dev/null || true'
 
 
+def hook_entry(cfg: Config, mark: str = HOOK_MARK, system: str | None = None) -> dict:
+    """Our hook running the script `mark` names. Elsewhere a shell command that never fails the tool call.
+
+    On Windows Claude Code starts `command` with `args` and no shell (Git Bash may be missing, PowerShell
+    reads quotes and `\\` its own way): the venv's python.exe, isolated and in UTF-8, the script by its path
+    through HOOK_LAUNCHER.
+    """
+    if (system or host.system()) == "windows":
+        return {"type": "command", "command": str(cfg.venv_python(windows=True)),
+                "args": [*HOOK_PYTHON_FLAGS, "-c", HOOK_LAUNCHER, (cfg.repo_dir / mark).as_posix()], "timeout": 5}
+    return {"type": "command", "command": hook_command(cfg, mark), "timeout": 5}
+
+
 def _compiles(pattern: str) -> bool:
     try:
         re.compile(pattern)
@@ -69,19 +97,22 @@ def _compiles(pattern: str) -> bool:
     return bool(pattern)
 
 
-def rules(state: State) -> list[dict]:
+def rules(state: State, cfg: Config | None = None) -> list[dict]:
     """A rule per trigger that compiles: of every trusted lesson, then of the user's own rules.
 
     `on` says what the pattern is matched against: a shell command, the path of a file being
-    edited, or what a failed shell command printed.
+    edited, or what a failed shell command printed. A lesson of a folder project (cfg.folders)
+    goes by its transcripts' folder alone: by the session's cwd it would fire in every
+    repository and folder project below it too.
     """
     out = []
     for lesson in sorted(state.lessons.values(), key=lambda item: item.id):
         if lesson.status not in ACTIVE:
             continue
+        folder = cfg is not None and cfg.is_folder_project(lesson.project_root)
         for on, pattern in lesson.patterns():
             if _compiles(pattern):
-                rule = {"id": lesson.id, "file": lesson.file, "project": lesson.project_root,
+                rule = {"id": lesson.id, "file": lesson.file, "project": "" if folder else lesson.project_root,
                         "slug": sanitize(lesson.project_root), "on": on, "pattern": pattern,
                         "text": squash(lesson.lesson)[:TEXT_MAX]}
                 if on == "command" and lesson.block:
@@ -113,7 +144,7 @@ def _atomic_write(path: Path, text: str) -> None:
             fh.write(text)
         if mode is not None:
             os.chmod(tmp, mode)
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -122,10 +153,10 @@ def _atomic_write(path: Path, text: str) -> None:
 def sync(cfg: Config, state: State) -> bool:
     """Write the hook's rules file when the rules changed; True when it was written.
 
-    The error-rules mark follows: the after-Bash hook runs only while it is there.
+    The error-rules mark follows: the hook after a shell command goes on only while it is there.
     """
     path = guard_dir(cfg) / RULES_NAME
-    current = rules(state)
+    current = rules(state, cfg)
     mark = guard_dir(cfg) / ERROR_RULES_MARK
     if any(rule["on"] == "error" for rule in current):
         mark.parent.mkdir(parents=True, exist_ok=True)
@@ -208,7 +239,8 @@ def check_trigger(trigger: str, on: str = "command") -> str:
         return f"not a regex: {exc}"
     if on == "path":
         # an extension alone (no folder in the pattern) is every such file of every project
-        broad = "/" not in trigger or pattern.search("") or any(pattern.search(p) for p in _ANY_FILE)
+        broad = ("/" not in trigger or pattern.search("") or any(pattern.search(p) for p in _ANY_FILE)
+                 or any(re.search(trigger, p, re.IGNORECASE) for p in _ANY_WINDOWS_FILE))
         return "matches any file" if broad else ""
     if on == "error":
         return "matches any failure" if matches_any_failure(pattern) else ""
@@ -227,34 +259,46 @@ def _load_settings(path: Path) -> dict:
     return data
 
 
+def _runs(hook: dict) -> str:
+    """What a hook runs, as one line with `/` only: its command and, in the form without a shell, its args."""
+    args = hook.get("args")
+    words = [hook.get("command", ""), *(args if isinstance(args, list) else [])]
+    return " ".join(str(w) for w in words).replace("\\", "/")
+
+
 def _is_ours(entry) -> bool:
     return isinstance(entry, dict) and any(
-        isinstance(h, dict) and any(mark in str(h.get("command", "")) for mark in (HOOK_MARK, SESSION_HOOK_MARK))
+        isinstance(h, dict) and any(mark in _runs(h) for mark in (HOOK_MARK, SESSION_HOOK_MARK))
         for h in entry.get("hooks") or [])
 
 
-def _our_entries(cfg: Config) -> dict[str, dict]:
+def _our_entries(cfg: Config, system: str | None = None) -> dict[str, dict]:
     """Our entry for each event: before a tool runs (shell commands and edits), after a shell command,
     and at every session start (no matcher: a new session, a resume, a /clear, a compaction).
 
     After a shell command the hook starts only while some rule is over an error: a shell test is
-    cheap, Python's start after every command is not.
+    cheap, Python's start after every command is not. On Windows, with no shell to test in, the
+    script looks for the mark first thing (guard_hook.main).
     """
-    hook = {"type": "command", "command": hook_command(cfg), "timeout": 5}
-    after = {**hook, "command": f'test -e "{guard_dir(cfg) / ERROR_RULES_MARK}" && ' + hook_command(cfg)}
-    start = {"type": "command", "command": hook_command(cfg, SESSION_HOOK_MARK), "timeout": 5}
+    system = system or host.system()
+    hook = hook_entry(cfg, HOOK_MARK, system)
+    if system == "windows":
+        after = dict(hook)
+    else:
+        after = {**hook, "command": f'test -e "{guard_dir(cfg) / ERROR_RULES_MARK}" && ' + hook_command(cfg)}
+    start = hook_entry(cfg, SESSION_HOOK_MARK, system)
     return {"PreToolUse": {"matcher": HOOK_MATCHER, "hooks": [hook]},
             **{event: {"matcher": AFTER_MATCHER, "hooks": [dict(after)]} for event in AFTER_EVENTS},
             "SessionStart": {"hooks": [start]}}
 
 
-def install_hook(cfg: Config) -> bool:
+def install_hook(cfg: Config, system: str | None = None) -> bool:
     """Add the guard hook to the user's settings.json, keeping everything else; True when it changed."""
     path = cfg.claude_settings
     settings = _load_settings(path)
     hooks = settings.setdefault("hooks", {})
     changed = False
-    for event, ours in _our_entries(cfg).items():
+    for event, ours in _our_entries(cfg, system).items():
         entries = hooks.get(event) or []
         kept = [e for e in entries if not _is_ours(e)]
         if len(kept) == len(entries) - 1 and ours in entries:

@@ -45,7 +45,7 @@ def _index(memory_dir, *, lines: int, auto: int, chars: int, cyrillic: int = 0) 
     text = text.replace("x", "x" * (chars - len(text) + 1), 1)  # the first filler line takes the slack
     assert (len(text.splitlines()), len(text)) == (lines, chars)
     memory_dir.mkdir(parents=True, exist_ok=True)
-    (memory_dir / "MEMORY.md").write_text(text, encoding="utf-8")
+    (memory_dir / "MEMORY.md").write_text(text, encoding="utf-8", newline="\n")
     return text
 
 

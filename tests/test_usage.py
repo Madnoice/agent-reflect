@@ -18,6 +18,13 @@ def _state(*lessons, installed="2026-09-01T00:00:00Z", counting="2026-10-01T00:0
     return State(installed_at=installed, reads_since=counting, lessons={x.id: x for x in lessons})
 
 
+def test_a_lesson_read_in_claude_code_for_windows_counts():
+    """There Read gets C:\\...\\memory\\auto_x.md and PowerShell is the shell tool."""
+    path = r"C:\Users\u\.claude\projects\D--AI\memory\auto_ab12cd34.md"
+    assert usage.lesson_ids("Read", {"file_path": path}) == ["ab12cd34"]
+    assert usage.lesson_ids("PowerShell", {"command": f"Get-Content '{path}'"}) == ["ab12cd34"]
+
+
 def test_counts_reads_of_live_lessons_only():
     st = _state(_lesson("a", reads=3), _lesson("b"), _lesson("c", reads=5, status="staged"))
     stats = usage.stats(st, NOW)

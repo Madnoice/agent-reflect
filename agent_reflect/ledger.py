@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -10,6 +9,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
+
+from agent_reflect import fsutil, lock
 
 # "retired": the user took its line out of the index with `retire`; its file stays, and a repeat brings it back
 LESSON_STATUSES = ("live", "staged", "promoted", "rejected", "user_owned", "removed", "retired")
@@ -156,7 +157,7 @@ def save_state(state: State, path: Path) -> None:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -171,12 +172,7 @@ def run_lock(path: Path) -> Iterator[bool]:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-        else:
-            yield True
+        yield lock.acquire(fd, blocking=False)
     finally:
         os.close(fd)
 

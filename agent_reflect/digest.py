@@ -11,10 +11,10 @@ import subprocess
 import tempfile
 from collections import Counter
 from datetime import date, datetime, timedelta, tzinfo
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
-from . import chart, effect, health, host, i18n, memory_reads, recent, usage
+from . import chart, effect, fsutil, health, host, i18n, memory_reads, proc, recent, usage
 from .config import Config
 from .i18n import quoted, t
 from .ledger import Lesson, parse_ts
@@ -528,7 +528,7 @@ def _write(path: Path, text: str) -> Path:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(scrub(text).encode("utf-8"))
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -560,11 +560,12 @@ def _powershell(which) -> str:
         root = parser.get("automount", "root", fallback=root).strip().strip("'\"") or root
     except (OSError, configparser.Error):
         pass
-    return str(Path(root) / _POWERSHELL_ON_C)
+    return str(PurePosixPath(root) / _POWERSHELL_ON_C)  # a path inside WSL, whatever runs this
 
 
-# A Windows toast from WSL. The text comes in through the environment (WSLENV carries it across), never
-# inside the script, so nothing needs escaping; PowerShell's own AppId shows it with no app registered.
+# A Windows toast, from WSL or Windows itself. The text comes in through the environment (from WSL, WSLENV
+# carries it across), never inside the script, so nothing needs escaping; PowerShell's own AppId shows it with
+# no app registered.
 # A protocol launch is how a toast from an unregistered app opens something: Windows hands the file:// URI
 # to the file's default app.
 _TOAST = r"""
@@ -607,28 +608,45 @@ def _windows_uri(path: Path, run) -> str:
         return ""
 
 
+def _windows_powershell(which) -> str:
+    """powershell.exe on Windows itself: on PATH, else in the system folder (a scheduled task's PATH is the user's)."""
+    root = os.environ.get("SystemRoot") or "C:\\Windows"
+    return which("powershell.exe") or root + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+
+
 def _toast(message: str, title: str, subtitle: str | None, group: str | None, open_path: Path | None, run,
-           which) -> None:
+           which, windows: bool = False) -> None:
+    """The toast, from WSL or (`windows`) from Windows itself, where the path is Windows' own and nothing crosses."""
+    if open_path is None:
+        uri = ""
+    else:
+        uri = _file_uri(str(open_path)) if windows else _windows_uri(open_path, run)
     text = {"AGENT_REFLECT_TOAST_TITLE": title, "AGENT_REFLECT_TOAST_SUBTITLE": subtitle or "",
             "AGENT_REFLECT_TOAST_MESSAGE": message, "AGENT_REFLECT_TOAST_GROUP": group or "",
-            "AGENT_REFLECT_TOAST_OPEN": _windows_uri(open_path, run) if open_path else ""}
-    crossing = ":".join([*text, *filter(None, [os.environ.get("WSLENV")])])
-    env = {**os.environ, **text, "WSLENV": crossing}
-    cmd = [_powershell(which), "-NoProfile", "-NonInteractive", "-Command", _TOAST]
+            "AGENT_REFLECT_TOAST_OPEN": uri}
+    if windows:
+        env = {**os.environ, **text}
+        powershell = _windows_powershell(which)
+    else:
+        crossing = ":".join([*text, *filter(None, [os.environ.get("WSLENV")])])
+        env = {**os.environ, **text, "WSLENV": crossing}
+        powershell = _powershell(which)
+    cmd = [powershell, "-NoProfile", "-NonInteractive", "-Command", _TOAST]
     run(cmd, check=False, capture_output=True, timeout=_NOTIFY_TIMEOUT, env=env)
 
 
 def notify(message: str, open_path: Path | None = None, *, title: str = "agent-reflect", subtitle: str | None = None,
-           group: str | None = None, run=subprocess.run, which=shutil.which, system: str | None = None) -> None:
+           group: str | None = None, run=proc.run, which=shutil.which, system: str | None = None) -> None:
     """Best effort: a failed notification never fails the run.
 
     On macOS a click opens `open_path` in its default app and `group` replaces the group's previous notification.
-    WSL shows a Windows toast that does both, other Linux `notify-send` when installed (no click, no replacing).
+    Windows and WSL show a Windows toast that does both, other Linux `notify-send` when installed (no click, no
+    replacing).
     """
     try:
         kind = system or host.system()
-        if kind == "wsl":
-            _toast(message, title, subtitle, group, open_path, run, which)
+        if kind in ("wsl", "windows"):
+            _toast(message, title, subtitle, group, open_path, run, which, windows=kind == "windows")
             return
         if kind != "macos":
             if which("notify-send"):

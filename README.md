@@ -2,7 +2,7 @@
 
 agent-reflect reads your Claude Code session transcripts every night, finds the mistakes the agent made and the work you had to send back, and writes them down as short lessons in Claude Code's memory, so the next session does not repeat them. Once a week it moves the lessons that keep coming up into your skills.
 
-It runs locally — on macOS under launchd, on Linux and WSL2 under systemd user timers — and calls the model through your own `claude` CLI. Nothing is sent anywhere else.
+It runs locally — on macOS under launchd, on Linux and WSL2 under systemd user timers, on Windows under Task Scheduler — and calls the model through your own `claude` CLI. Nothing is sent anywhere else.
 
 > [!IMPORTANT]
 > **agent-reflect keeps worktrees by default.** The weekly run opens each draft PR from a worktree of its own under `state/worktrees/`, and that worktree stays until a later weekly run sees the PR merged or closed. Only then is it removed, and not even then if it holds uncommitted changes or commits made after the push. Edits a failed push left behind stay in their worktree until the next weekly run rebuilds them and replaces it. To remove each worktree as soon as its PR is open, set `keep_worktrees = false` (see [Configuration](#configuration)).
@@ -87,6 +87,8 @@ flowchart LR
 
 A session belongs to the project of the folder it started in, and a subagent to its parent's. Git says whose checkout the folder is, so a session in a linked worktree counts for the main repository. A worktree is often removed before the night, and then git has nothing to answer: for that, a hook notes the main repository of a session that starts in a linked worktree (a new session or a `/clear`, not a resume or a compaction) in `session-roots.jsonl`, keyed by session id, and the night uses the note when the folder is gone. Once the file passes 256 KB it is cut down to the first note of each session whose transcript is still on disk.
 
+A session outside git belongs to no project, unless it started in a folder that `folders` lists (see [Configuration](#configuration)). Then the folder it started in is its project, the way Claude Code keys its memory, and a repository inside the listed folder is still a project of its own. Such a project's lessons show only in sessions that start in that very folder, not in a repository or a folder below it; they move only into your personal skills, and Cursor's index is left alone there.
+
 **Finds the moments worth learning from**, before any model is called:
 
 - a tool call that failed, and a quiet failure the tool did not report as one (`command not found`, a traceback, `Permission denied`, a non-zero exit code);
@@ -116,7 +118,7 @@ A part of a session with none of these never reaches the model. A subagent part 
 
 ### While you work
 
-A hook before Bash, Edit, Write and NotebookEdit, and after Bash. When a command matches a live lesson's trigger, the agent sees the lesson right there, next to the command. When it starts editing a matching file, it sees the lesson once per session. When a shell command fails with an error that matches a lesson's error trigger, the agent sees the lesson right after it, once per session. A command the tool did not mark as failed is read only when its output shows a failure the way the nightly run sees one (`Exit code 1`, a traceback, `command not found`), and never when it only prints files or history (`cat`, `grep`, `git log`). The after-Bash hook starts at all only while some lesson has an error trigger. You can add rules of your own the same way (`agent-reflect guard add`), for every project or for one.
+A hook before shell commands (Bash, and PowerShell in Claude Code for Windows), Edit, Write and NotebookEdit, and after shell commands. When a command matches a live lesson's trigger, the agent sees the lesson right there, next to the command. When it starts editing a matching file, it sees the lesson once per session. When a shell command fails with an error that matches a lesson's error trigger, the agent sees the lesson right after it, once per session. A command the tool did not mark as failed is read only when its output shows a failure the way the nightly run sees one (`Exit code 1`, a traceback, `command not found`), and never when it only prints files or history (`cat`, `grep`, `git log`, `Get-Content`). The hook after a shell command goes on only while some lesson has an error trigger. You can add rules of your own the same way (`agent-reflect guard add`), for every project or for one.
 
 The hook reminds; it blocks only what you told it to. A lesson the agent broke in two sessions by a command run after the hook had already shown it there (the hook's text reaches the agent with the result of the command it fired on, so the first such command never counts) is named in the digest, and `agent-reflect guard block <id>` makes the hook refuse a command its trigger matches, with the lesson as the reason, until the agent rewrites the command (`guard unblock` lifts it). agent-reflect never turns this on by itself. Run from a Claude Code shell (`CLAUDECODE=1`), it refuses `guard block` and `guard unblock`, and every other way to take a blocking lesson away (`guard set` or `unset` on it, `retire` of it, `guard off` or `uninstall` while one blocks): you run those in your own terminal. That stops the obvious ways, not an agent set on getting around it. The weekly run never removes a blocking lesson or merges it into another. Every showing is counted, so the digest can tell which lessons are used and which only take up room.
 
@@ -260,10 +262,10 @@ lesson path                                           now  this week
 
 ## Requirements
 
-- macOS (launchd, notifications), or Linux / WSL2 with systemd running for your user (on WSL2: `systemd=true` under `[boot]` in `/etc/wsl.conf`)
-- [Claude Code](https://claude.com/claude-code) CLI at `~/.local/bin/claude`
+- macOS (launchd, notifications), Linux / WSL2 with systemd running for your user (on WSL2: `systemd=true` under `[boot]` in `/etc/wsl.conf`), or Windows 10/11 itself (Task Scheduler, toasts) with [Git for Windows](https://git-scm.com/download/win) on `PATH`
+- [Claude Code](https://claude.com/claude-code) CLI at `~/.local/bin/claude` (`claude.exe` on Windows), or on `PATH`, or where `claude_bin` in the config says; on Windows Claude Code 2.1.139 or newer, which runs a hook without a shell
 - Python 3.12.7 or newer and [uv](https://docs.astral.sh/uv/); uv downloads one when the system Python is older (Ubuntu 24.04 ships 3.12.3, whose argparse rejects `guard set --error <id> <regex>`)
-- Optional, macOS: [terminal-notifier](https://github.com/julienXX/terminal-notifier) for clickable notifications (falls back to `osascript`). WSL shows a Windows toast through `powershell.exe` with nothing to install, and a click opens the report or the digest as on macOS; other Linux uses `notify-send` when it is installed
+- Optional, macOS: [terminal-notifier](https://github.com/julienXX/terminal-notifier) for clickable notifications (falls back to `osascript`). WSL shows a Windows toast through `powershell.exe` with nothing to install, and a click opens the report or the digest as on macOS; Windows shows the same toast itself; other Linux uses `notify-send` when it is installed
 - Optional: an authenticated [`gh`](https://cli.github.com/) for the weekly draft PRs
 
 ## Install
@@ -278,6 +280,23 @@ uv sync
 `install` writes two launchd agents (`local.agent-reflect.reflect` and `local.agent-reflect.consolidate`) on macOS, or on Linux and WSL two systemd user timers with the same times (`agent-reflect-reflect.timer` and `agent-reflect-consolidate.timer` in `~/.config/systemd/user`, `Persistent=true`, so a night the machine slept through or WSL was not running runs at the next start), and adds its hooks to `~/.claude/settings.json`: the guard hook and the session-start hook. On its first run it marks what is already in your transcripts as read, so it only learns from sessions after the install.
 
 On Linux and WSL the timers carry the `LANG` and `LC_*` of the shell you run `install` from, which `language = "auto"` reads: run `install` again after you change them. systemd cannot start a program from a folder whose path holds a quote, an apostrophe or a backslash, so `install` refuses such a folder; spaces are fine.
+
+### On Windows
+
+Natively, with no WSL, from PowerShell:
+
+```powershell
+git clone https://github.com/Madnoice/agent-reflect.git D:\git\agent-reflect
+cd D:\git\agent-reflect
+uv sync
+.venv\Scripts\agent-reflect.exe install
+```
+
+`install` registers two Task Scheduler tasks, `agent-reflect-reflect` and `agent-reflect-consolidate`, at the same times. Each starts the checkout's `.venv\Scripts\pythonw.exe`, so no window opens at night; a night the machine was off or asleep runs once it is on again, on battery too. Their output goes to `logs\reflect.out.log` and `logs\reflect.err.log` (and the same for `consolidate`), and a run that crashes shows a toast that opens the error log. The hooks go into `%USERPROFILE%\.claude\settings.json` as the venv's `python.exe` with the script in `args`, with no shell between Claude Code and the hook, so neither Git Bash nor PowerShell starts before every tool call. `language = "auto"` reads the language Windows shows itself in, since Task Scheduler sets no `LANG`.
+
+A folder with no git where you work with Claude Code, such as a `D:\AI` of tools and notes, gives lessons once `folders` lists it.
+
+For now Windows has no `[repos]`: the weekly run moves lessons into your personal skills, but opens no PR in a repository, and a config with `[repos]` is refused there. `agent-reflect uninstall` deletes both tasks and the hooks.
 
 Turn off Claude Code's built-in memory consolidation, or agent-reflect will not touch memory:
 
@@ -294,8 +313,16 @@ Everything is optional. Without a config file agent-reflect still writes lessons
 
 ```toml
 # Language of reports, the digest, notifications and CLI output: "auto", "en" or "ru".
-# "auto" (the default) takes the system's first language and falls back to English.
+# "auto" (the default) takes the system's first language (macOS preferences, the language
+# Windows shows itself in, else LANG) and falls back to English.
 language = "auto"
+
+# The claude to run, when it is neither at ~/.local/bin/claude (claude.exe on Windows) nor on PATH.
+# claude_bin = "D:/tools/claude/claude.exe"
+
+# Folders outside git whose sessions count as projects too (none by default). Each session's project is
+# the folder it started in; a session in a repository inside them still goes to that repository.
+# folders = ["~/notes", "D:/AI"]
 
 # Keep .cursor/skills copies in step with the skills (off by default).
 # Top-level keys go above the first [table]: TOML puts anything below it inside that table.
@@ -354,9 +381,9 @@ uv sync
 uv run --locked pytest -q
 ```
 
-Tests never call the real `claude`, `gh`, `launchctl`, `systemctl`, `terminal-notifier`, `notify-send`, `wslpath` or `powershell.exe`.
+Tests never call the real `claude`, `gh`, `launchctl`, `systemctl`, `schtasks`, `terminal-notifier`, `notify-send`, `wslpath` or `powershell.exe`.
 
-Changes land through a pull request into `master`. The `tests` check (`.github/workflows/pr-checks.yml`) must pass on a branch that carries the latest `master`: the repository ruleset on `master` requires it and allows no direct or force push.
+Changes land through a pull request into `master`. The `tests` check (`.github/workflows/pr-checks.yml`) must pass on a branch that carries the latest `master`: the repository ruleset on `master` requires it and allows no direct or force push. The same suite runs on Ubuntu (`tests-linux`) and Windows (`tests-windows`), which the ruleset does not require.
 
 ## License
 

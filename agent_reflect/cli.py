@@ -472,7 +472,7 @@ def _backup_targets(cfg: Config, run_id: str) -> list[str]:
     targets: list[str] = []
     for manifest in sorted((cfg.backups_dir / run_id).glob("*/manifest.json")):
         try:
-            targets += [m["src"] for m in json.loads(manifest.read_text())]
+            targets += [m["src"] for m in json.loads(manifest.read_text(encoding="utf-8"))]
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return targets
@@ -526,8 +526,10 @@ def _cmd_install(cfg: Config, args: argparse.Namespace) -> int:
         return 1
     except FileNotFoundError as exc:  # no launchctl or systemctl at all: a Linux without systemd
         missing = Path(str(exc.filename)).name if exc.filename else "scheduler"
-        print(t(f"agent-reflect: {missing} not found: the nightly runs need launchd (macOS) or systemd (Linux, WSL2)",
-                f"agent-reflect: {missing} не найден: ночным запускам нужен launchd (macOS) или systemd (Linux, WSL2)"),
+        print(t(f"agent-reflect: {missing} not found: the nightly runs need launchd (macOS), systemd (Linux, WSL2) "
+                f"or Task Scheduler (Windows)",
+                f"agent-reflect: {missing} не найден: ночным запускам нужен launchd (macOS), systemd (Linux, WSL2) "
+                f"или Планировщик заданий (Windows)"),
               file=sys.stderr)
         return 1
     for path in paths:
@@ -536,7 +538,7 @@ def _cmd_install(cfg: Config, args: argparse.Namespace) -> int:
 
 
 def _guard_on(cfg: Config) -> int:
-    """Wire the Bash hook into settings.json and write its rules from the ledger."""
+    """Wire the hooks into settings.json and write their rules from the ledger."""
     try:
         changed = guard.install_hook(cfg)
         guard.sync(cfg, load_state(cfg.state_file))
@@ -674,7 +676,7 @@ def _cmd_guard(cfg: Config, args: argparse.Namespace) -> int:
         text = " ".join(args.args)
         if on == "command":
             text = shell_text(text)  # as the hook reads it
-        for rule in guard.rules(load_state(cfg.state_file)):
+        for rule in guard.rules(load_state(cfg.state_file), cfg):
             if rule["on"] == on and re.search(rule["pattern"], text):
                 print(f"{rule['id']}  {rule['text']}")
         return 0
@@ -964,7 +966,18 @@ def _parser() -> argparse.ArgumentParser:
 SCHEDULED = tuple(launchd.LABELS)
 
 
+def _utf8_streams() -> None:
+    """Print UTF-8 whatever the stream would take. On Windows a pipe (Claude Code's shell tools, Git Bash, a
+    redirect) gets the ANSI code page, which has no arrows and, in cp1252, no Cyrillic: a print failing
+    there would stop a command after its work was done and before the rest of it."""
+    for stream in (sys.stdout, sys.stderr):
+        encoding = (getattr(stream, "encoding", None) or "").replace("-", "").replace("_", "").lower()
+        if encoding != "utf8" and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8_streams()
     try:
         args = _parser().parse_args(argv)
     except SystemExit as exc:

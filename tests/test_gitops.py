@@ -104,7 +104,7 @@ def test_timeout_and_missing_binary_raise_git_error(tmp_path):
 
 def _git(cwd: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+        ["git", *args], cwd=cwd, check=True, capture_output=True, encoding="utf-8"
     ).stdout
 
 
@@ -115,11 +115,11 @@ def test_worktree_commit_push_against_local_bare_remote(tmp_path):
     _git(tmp_path, "clone", str(bare), str(clone))
     _git(clone, "config", "user.name", "T")
     _git(clone, "config", "user.email", "t@example.com")
-    (clone / "a.md").write_text("one\n")
+    (clone / "a.md").write_text("one\n", encoding="utf-8")
     _git(clone, "add", "a.md")
     _git(clone, "commit", "-m", "init")
     _git(clone, "push", "-u", "origin", "HEAD:main")
-    (clone / "wip.txt").write_text("user work in progress\n")  # untracked, must survive
+    (clone / "wip.txt").write_text("user work in progress\n", encoding="utf-8")  # untracked, must survive
 
     head_before = _git(clone, "rev-parse", "HEAD")
     status_before = _git(clone, "status", "--porcelain")
@@ -129,11 +129,11 @@ def test_worktree_commit_push_against_local_bare_remote(tmp_path):
     assert _git(clone, "rev-parse", "HEAD") == head_before
     assert _git(clone, "status", "--porcelain") == status_before
 
-    (wt / "a.md").write_text("two\n")
+    (wt / "a.md").write_text("two\n", encoding="utf-8")
     sha = gitops.commit_and_push(wt, ["a.md"], "docs: change", "docs/agent-reflect-2026-10-20")
     assert sha == _git(bare, "rev-parse", "docs/agent-reflect-2026-10-20").strip()
     assert gitops.commits_since(wt, sha) == 0
-    (wt / "a.md").write_text("three\n")
+    (wt / "a.md").write_text("three\n", encoding="utf-8")
     _git(wt, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qam", "review fix, not pushed")
     assert gitops.commits_since(wt, sha) == 1
 
@@ -141,10 +141,10 @@ def test_worktree_commit_push_against_local_bare_remote(tmp_path):
     assert _git(bare, "show", "docs/agent-reflect-2026-10-20:a.md") == "two\n"
     assert _git(clone, "rev-parse", "HEAD") == head_before
     assert _git(clone, "status", "--porcelain") == status_before
-    assert (clone / "a.md").read_text() == "one\n"
+    assert (clone / "a.md").read_text(encoding="utf-8") == "one\n"
 
     # file_at_origin_main reads main from the remote after a fetch
-    (clone / "b.md").write_text("b\n")
+    (clone / "b.md").write_text("b\n", encoding="utf-8")
     assert gitops.file_at_origin_main(clone, "a.md") == "one\n"
 
     gitops.remove_worktree(clone, wt)

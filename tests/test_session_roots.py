@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import subprocess
@@ -9,7 +8,7 @@ import threading
 
 import pytest
 
-from agent_reflect import guard, session_hook, session_roots
+from agent_reflect import guard, lock, session_hook, session_roots
 from agent_reflect.config import Config
 from agent_reflect.projects import resolve_project_root
 
@@ -18,7 +17,7 @@ GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM":
 
 
 def _git(*args, cwd):
-    subprocess.run(["git", *args], cwd=cwd, env=GIT_ENV, check=True, capture_output=True, text=True)
+    subprocess.run(["git", *args], cwd=cwd, env=GIT_ENV, check=True, capture_output=True, encoding="utf-8")
 
 
 @pytest.fixture
@@ -36,7 +35,7 @@ def repo(tmp_path):
 
 def _start(hook_dir, payload):
     text = payload if isinstance(payload, str) else json.dumps(payload)
-    return subprocess.run([sys.executable, session_hook.__file__], input=text, text=True, capture_output=True,
+    return subprocess.run([sys.executable, session_hook.__file__], input=text, encoding="utf-8", capture_output=True,
                           env={**GIT_ENV, "AGENT_REFLECT_GUARD_DIR": str(hook_dir)}, timeout=30)
 
 
@@ -57,6 +56,18 @@ def test_a_session_started_in_a_worktree_records_its_main_repository(tmp_path, r
     (record,) = _records(tmp_path / "hooks")
     assert (record["session"], record["transcript"], record["root"]) == ("s1", "/t/s1.jsonl", str(main))
     assert record["root"] == str(resolve_project_root(str(worktree)))  # what the nightly run sees while it exists
+
+
+def test_the_payload_is_read_as_utf8_with_or_without_a_byte_order_mark(tmp_path, repo):
+    # Claude Code sends UTF-8 whatever the locale (cp1251 on a Russian Windows); a pipe from PowerShell adds a BOM
+    _, worktree = repo
+    payload = {**_payload(worktree), "transcript_path": "/t/сессия.jsonl"}
+    data = ("﻿" + json.dumps(payload, ensure_ascii=False)).encode("utf-8")
+    proc = subprocess.run([sys.executable, session_hook.__file__], input=data, capture_output=True,
+                          env={**GIT_ENV, "AGENT_REFLECT_GUARD_DIR": str(tmp_path / "hooks")}, timeout=30)
+    assert proc.returncode == 0
+    (record,) = _records(tmp_path / "hooks")
+    assert record["transcript"] == "/t/сессия.jsonl"
 
 
 def test_a_cleared_session_is_a_new_session_and_is_recorded_too(tmp_path, repo):
@@ -129,7 +140,7 @@ def test_no_file_is_no_records(cfg):
 
 def test_a_full_log_keeps_the_first_record_of_every_session_whose_transcript_is_still_there(cfg, tmp_path):
     live = tmp_path / "live.jsonl"
-    live.write_text("{}\n")
+    live.write_text("{}\n", encoding="utf-8")
     _write(cfg, {"session": "live", "transcript": str(live), "root": "/r/1"},
            {"session": "gone", "transcript": str(tmp_path / "gone.jsonl"), "root": "/r/2"},
            {"session": "live", "transcript": str(live), "root": "/r/3"}, "{broken\n")
@@ -149,11 +160,11 @@ def test_the_hook_waits_for_the_lock_the_compaction_holds(tmp_path, repo):
     _, worktree = repo
     hook_dir = tmp_path / "hooks"
     hook_dir.mkdir()
-    with open(hook_dir / session_roots.LOCK_NAME, "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with open(hook_dir / session_roots.LOCK_NAME, "a", encoding="utf-8") as held:
+        lock.acquire(held.fileno(), blocking=True)
         with pytest.raises(subprocess.TimeoutExpired):  # killed while it waits, before it writes
             subprocess.run([sys.executable, session_hook.__file__], input=json.dumps(_payload(worktree)),
-                           text=True, capture_output=True, timeout=2,
+                           encoding="utf-8", capture_output=True, timeout=2,
                            env={**GIT_ENV, "AGENT_REFLECT_GUARD_DIR": str(hook_dir)})
     assert _records(hook_dir) == []
     _start(hook_dir, _payload(worktree))
@@ -163,11 +174,26 @@ def test_the_hook_waits_for_the_lock_the_compaction_holds(tmp_path, repo):
 def test_the_compaction_waits_for_the_lock_the_hook_holds(cfg):
     _write(cfg, {"session": "gone", "transcript": "/nowhere/gone.jsonl", "root": "/r/1"})
     done = []
-    with open(guard.guard_dir(cfg) / session_roots.LOCK_NAME, "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with open(guard.guard_dir(cfg) / session_roots.LOCK_NAME, "a", encoding="utf-8") as held:
+        lock.acquire(held.fileno(), blocking=True)
         worker = threading.Thread(target=lambda: done.append(session_roots.compact(cfg, limit=10)))
         worker.start()
         worker.join(timeout=1)
         assert worker.is_alive() and done == []
     worker.join(timeout=10)
     assert done == [True] and session_roots.load(cfg) == {}
+
+
+def test_the_hook_finds_the_main_checkout_reading_git_as_utf8(repo):
+    # an EncodingWarning here is an error where PYTHONWARNDEFAULTENCODING=1 (tests-windows)
+    main, worktree = repo
+    assert session_hook.linked_worktree_root(str(worktree)) == str(main)
+
+
+def test_a_worktree_of_a_repository_at_a_drive_root_notes_the_drive(monkeypatch):
+    # git says D:/.git; "D:" alone is a relative path on that drive (as projects._git_main_root)
+    class Done:
+        returncode, stdout = 0, "D:/.git/worktrees/wt\nD:/.git\n"
+
+    monkeypatch.setattr(session_hook.subprocess, "run", lambda *a, **k: Done())
+    assert session_hook.linked_worktree_root("D:/wt") == os.path.normpath("D:/")

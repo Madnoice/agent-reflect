@@ -12,12 +12,17 @@ from agent_reflect.config import Config
 from agent_reflect.ledger import load_state
 
 
+POSIX_SCHEDULERS = pytest.mark.skipif(os.name == "nt", reason="launchd and systemd: a uid and POSIX paths")
+
+
 class FakeRun:
     def __init__(self):
         self.calls = []
+        self.kwargs = []
 
     def __call__(self, argv, **kw):
         self.calls.append(argv)
+        self.kwargs.append(kw)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
 
@@ -35,6 +40,7 @@ def test_plist_contents(tmp_path):
         assert d["StandardErrorPath"].startswith(str(cfg.logs_dir))
 
 
+@POSIX_SCHEDULERS
 def test_install_bootstraps_both_and_snapshots(tmp_path):
     cfg = Config.under(tmp_path)
     t = cfg.projects_dir / "-proj" / "s1.jsonl"
@@ -55,6 +61,7 @@ def test_install_bootstraps_both_and_snapshots(tmp_path):
     assert state.sessions[str(t)]["offset"] == t.stat().st_size
 
 
+@POSIX_SCHEDULERS
 def test_uninstall_boots_out_and_removes(tmp_path):
     cfg = Config.under(tmp_path)
     run = FakeRun()
@@ -78,6 +85,7 @@ def test_reflect_runs_nightly_and_consolidate_daily_at_0430(tmp_path):
 
 # Linux and WSL: systemd user units instead of launchd agents.
 
+@POSIX_SCHEDULERS
 def test_units_run_the_venv_command_on_the_same_schedule(tmp_path):
     cfg = Config.under(tmp_path)
     for cmd, at in (("reflect", "03:30"), ("consolidate", "04:30")):
@@ -98,6 +106,7 @@ def test_units_run_the_venv_command_on_the_same_schedule(tmp_path):
         assert "WantedBy=timers.target" in timer
 
 
+@POSIX_SCHEDULERS
 def test_units_quote_and_escape_paths_with_spaces_percent_and_dollar(tmp_path):
     cfg = Config.under(tmp_path / 'Ivan Petrov 100% "a\\b" $x')
     service = inst.unit_files(cfg, "reflect", environ={})["agent-reflect-reflect.service"]
@@ -114,6 +123,7 @@ def test_units_quote_and_escape_paths_with_spaces_percent_and_dollar(tmp_path):
     assert "100%%" in lines["ExecStart"] and " $x/" in lines["ExecStart"] and '\\"a\\\\b\\"' in lines["ExecStart"]
 
 
+@POSIX_SCHEDULERS
 @pytest.mark.parametrize("folder", ["o'brien", 'say "hi"', "back\\slash"])
 def test_install_refuses_a_path_systemd_cannot_start_before_writing_anything(tmp_path, folder):
     cfg = Config.under(tmp_path / folder)
@@ -131,6 +141,7 @@ def test_units_carry_the_locale_of_the_shell_that_installed_them(tmp_path):
     assert "LC_ALL" not in service and "TERM" not in service  # an empty variable or any other stays out
 
 
+@POSIX_SCHEDULERS
 def test_install_on_linux_writes_units_and_enables_the_timers(tmp_path):
     cfg = Config.under(tmp_path)
     t = cfg.projects_dir / "-proj" / "s1.jsonl"
@@ -148,6 +159,7 @@ def test_install_on_linux_writes_units_and_enables_the_timers(tmp_path):
     assert load_state(cfg.state_file).installed_at
 
 
+@POSIX_SCHEDULERS
 def test_uninstall_on_linux_disables_and_removes(tmp_path):
     cfg = Config.under(tmp_path)
     run = FakeRun()
@@ -162,6 +174,7 @@ def test_uninstall_on_linux_disables_and_removes(tmp_path):
     inst.uninstall(cfg, run=run, system="linux")  # idempotent
 
 
+@POSIX_SCHEDULERS
 def test_uninstall_on_linux_without_systemctl_still_removes_the_files(tmp_path):
     cfg = Config.under(tmp_path)
     paths = inst.install(cfg, run=FakeRun(), system="linux")
@@ -173,9 +186,65 @@ def test_uninstall_on_linux_without_systemctl_still_removes_the_files(tmp_path):
     assert not any(p.exists() for p in paths)
 
 
+@POSIX_SCHEDULERS
 def test_macos_still_gets_launchd(tmp_path):
     cfg = Config.under(tmp_path)
     run = FakeRun()
     paths = inst.install(cfg, run=run, system="macos")
     assert [p.suffix for p in paths] == [".plist", ".plist"]
     assert not any(c[0] == "systemctl" for c in run.calls)
+
+
+# -- Windows: Task Scheduler ---------------------------------------------------------------
+
+_TASK_NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+
+
+def _task(cfg, cmd):
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(inst.task_xml(cfg, cmd))
+    return lambda path: root.find(path, _TASK_NS).text
+
+
+def test_task_xml_runs_pythonw_daily_and_catches_up(tmp_path):
+    cfg = Config.under(tmp_path / "a & b")  # a path XML must escape
+    for cmd, at in (("reflect", "03:30:00"), ("consolidate", "04:30:00")):
+        field = _task(cfg, cmd)
+        assert field("t:Triggers/t:CalendarTrigger/t:StartBoundary").endswith("T" + at)
+        assert field("t:Triggers/t:CalendarTrigger/t:ScheduleByDay/t:DaysInterval") == "1"
+        assert field("t:Principals/t:Principal/t:LogonType") == "InteractiveToken"
+        assert field("t:Principals/t:Principal/t:RunLevel") == "LeastPrivilege"
+        settings = {"StartWhenAvailable": "true", "DisallowStartIfOnBatteries": "false",
+                    "StopIfGoingOnBatteries": "false", "WakeToRun": "false",
+                    "MultipleInstancesPolicy": "IgnoreNew", "ExecutionTimeLimit": "PT6H"}
+        for name, value in settings.items():
+            assert field(f"t:Settings/t:{name}") == value, name
+        assert field("t:Actions/t:Exec/t:Command") == str(cfg.venv_pythonw)
+        assert field("t:Actions/t:Exec/t:Arguments") == f"-X utf8 -m agent_reflect.scheduled {cmd}"
+        assert field("t:Actions/t:Exec/t:WorkingDirectory") == str(cfg.repo_dir)
+
+
+def test_install_on_windows_registers_two_tasks(tmp_path):
+    cfg = Config.under(tmp_path)
+    run = FakeRun()
+    paths = inst.install(cfg, run=run, system="windows")
+    assert [p.name for p in paths] == ["agent-reflect-reflect.xml", "agent-reflect-consolidate.xml"]
+    for task, path in zip(inst.TASKS.values(), paths):
+        assert path.parent == cfg.state_dir
+        assert path.read_bytes()[:2] in (b"\xff\xfe", b"\xfe\xff")  # UTF-16 with its BOM, as schtasks reads it
+        assert path.read_text(encoding="utf-16").startswith('<?xml version="1.0" encoding="UTF-16"?>')
+        assert ["schtasks", "/Create", "/TN", task, "/XML", str(path), "/F"] in run.calls
+    # schtasks speaks the console's OEM code page (cp866 on a Russian Windows): its errors read right
+    assert all(kw.get("encoding") == "oem" for kw in run.kwargs)
+    assert load_state(cfg.state_file).installed_at
+
+
+def test_uninstall_on_windows_deletes_them(tmp_path):
+    cfg = Config.under(tmp_path)
+    inst.install(cfg, run=FakeRun(), system="windows")
+    run = FakeRun()
+    inst.uninstall(cfg, run=run, system="windows")
+    for task in inst.TASKS.values():
+        assert ["schtasks", "/End", "/TN", task] in run.calls  # a run under way stops, as launchctl bootout does
+        assert ["schtasks", "/Delete", "/TN", task, "/F"] in run.calls
+        assert not (cfg.state_dir / f"{task}.xml").exists()

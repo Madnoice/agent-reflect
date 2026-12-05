@@ -462,7 +462,7 @@ class Model:
 def world(tmp_path, monkeypatch):
     cfg = Config.under(tmp_path)
     cfg.claude_settings.parent.mkdir(parents=True, exist_ok=True)
-    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}))
+    cfg.claude_settings.write_text(json.dumps({"autoDreamEnabled": False}), encoding="utf-8")
     root = tmp_path / "proj"
     root.mkdir()
     monkeypatch.setattr(reflect, "resolve_project_root", lambda cwd: root if cwd else None)
