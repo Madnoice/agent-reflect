@@ -37,8 +37,9 @@ USER_PREFIX = "user:"
 _FIRES_TAIL = 262_144  # of the fires log read to see what this session was already shown
 _OUTPUT_EDGE = 10_000  # of a long output, its start and its end are matched: errors print at either
 # a command that prints files or history: what it shows is no error of its own (as transcript._reads_files)
-_READERS = frozenset({"cat", "head", "tail", "less", "grep", "rg",
-                      "get-content", "gc", "type", "select-string", "sls"})  # the last five: PowerShell, any case
+_READERS = frozenset({"cat", "head", "tail", "less", "grep", "rg"})
+# and for the PowerShell tool also its own names and aliases, in any case
+_PS_READERS = _READERS | {"get-content", "gc", "type", "select-string", "sls"}
 _GIT_READERS = frozenset({"diff", "show", "log"})
 _LEADING_CD_RE = re.compile(r"""\s*cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*&&\s*""")
 # what shows that a shell command failed although the tool did not say so (as transcript._SILENT_RE)
@@ -102,14 +103,14 @@ def failed_quietly(text: str) -> bool:
     return _SILENT_RE.search(text[:_SILENT_SCAN_MAX]) is not None
 
 
-def reads_files(command: str) -> bool:
+def reads_files(command: str, powershell: bool = False) -> bool:
     """True when the command's first word (after a leading `cd … &&`) prints files or history."""
     m = _LEADING_CD_RE.match(command)
     words = command[m.end() if m else 0:].split()
     if not words:
         return False
     first, rest = words[0].rsplit("/", 1)[-1], words[1:]
-    if first.casefold() in _READERS:
+    if (first.casefold() in _PS_READERS) if powershell else (first in _READERS):
         return True
     if first == "sed":
         return rest[:1] == ["-n"]
@@ -199,7 +200,7 @@ def main() -> int:
             if tool not in SHELL_TOOLS:
                 return 0
             on, text = "error", output_text(data)
-            if event == "PostToolUse" and ((isinstance(command, str) and reads_files(command))
+            if event == "PostToolUse" and ((isinstance(command, str) and reads_files(command, powershell=tool == "PowerShell"))
                                            or not failed_quietly(text)):
                 return 0  # it worked, or it printed what it read: as the night, no failure of its own
         elif tool in SHELL_TOOLS:

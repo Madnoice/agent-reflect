@@ -32,15 +32,16 @@ _SILENT_RE = re.compile(
     re.MULTILINE,
 )
 # Commands that print files or history: what they show is content, not their own failure.
-# The last five are PowerShell's (Claude Code for Windows), whose names go in any case: words are casefolded.
-_READERS = frozenset({"cat", "head", "tail", "less", "grep", "rg",
-                      "get-content", "gc", "type", "select-string", "sls"})
+_READERS = frozenset({"cat", "head", "tail", "less", "grep", "rg"})
+# and for the PowerShell tool (Claude Code for Windows) also its own names and aliases, in any case
+_PS_READERS = _READERS | {"get-content", "gc", "type", "select-string", "sls"}
 _GIT_READERS = frozenset({"diff", "show", "log"})
 # Commands that only look around: between a failing streak and its fix they neither end
 # the streak nor count as the fix, and their output (a cat of .env, say) is never shown.
 # Not listed on purpose: env, echo, find, git branch, git remote — each can also change things.
 _LOOKERS = _READERS | {"ls", "pwd", "which", "type", "wc", "file", "stat", "tree",
                        "printenv", "du", "df", "ps", "whoami", "date"}
+_PS_LOOKERS = _LOOKERS | _PS_READERS
 _GIT_LOOKERS = _GIT_READERS | {"status", "rev-parse", "blame", "ls-files"}
 _LEADING_CD_RE = re.compile(r"""\s*cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*&&\s*""")
 # Whole words only: "стой" must not fire inside "простой" or "достойные".
@@ -344,12 +345,12 @@ def _words(command: str) -> list[str]:
     return words
 
 
-def _first_word_in(command: str, plain: frozenset, git: frozenset) -> bool:
+def _first_word_in(command: str, plain: frozenset, git: frozenset, powershell: bool = False) -> bool:
     words = _words(command)
     if not words:
         return False
     first, rest = words[0], words[1:]
-    if first.casefold() in plain:
+    if (first.casefold() if powershell else first) in plain:
         return True
     if first == "sed":
         return rest[:1] == ["-n"]
@@ -360,14 +361,14 @@ def _first_word_in(command: str, plain: frozenset, git: frozenset) -> bool:
     return False
 
 
-def _reads_files(command: str) -> bool:
+def _reads_files(command: str, powershell: bool = False) -> bool:
     """True when the command's first word (after a leading `cd … &&`) prints files or history."""
-    return _first_word_in(command, _READERS, _GIT_READERS)
+    return _first_word_in(command, _PS_READERS if powershell else _READERS, _GIT_READERS, powershell)
 
 
-def _looks_around(command: str) -> bool:
+def _looks_around(command: str, powershell: bool = False) -> bool:
     """True for a command that only reads or lists: no fix, whatever it prints."""
-    return _first_word_in(command, _LOOKERS, _GIT_LOOKERS)
+    return _first_word_in(command, _PS_LOOKERS if powershell else _LOOKERS, _GIT_LOOKERS, powershell)
 
 
 def _program(command: str) -> str:
@@ -487,7 +488,7 @@ def _recovery(streak: list, name: str | None, command: str, call: str, ts: str |
     if not streak or name != streak[-1][1]:
         return None
     shell = name in _SHELL_TOOLS
-    if shell and (_looks_around(command) or _program(command) != streak[-1][3]):
+    if shell and (_looks_around(command, name == "PowerShell") or _program(command) != streak[-1][3]):
         return None
     program = streak[-1][3]
     failures = [f for f in streak if f[1] == name and (not shell or f[3] == program)]
@@ -647,7 +648,7 @@ def read_segment(path: Path, start: int) -> Segment:
                     text = _result_text(b.get("content"))
                     rec = {"kind": _error_kind(text), "ts": ts, "tool": name or None,
                            "tool_input": inp, "text": _clip(text, _TEXT_MAX), "after": ""}
-                elif name in _SHELL_TOOLS and not _reads_files(commands.get(use_id, "")):
+                elif name in _SHELL_TOOLS and not _reads_files(commands.get(use_id, ""), name == "PowerShell"):
                     line = _silent_failure_line(_result_text(b.get("content")))
                     if line is not None:
                         rec = {"kind": "silent_failure", "ts": ts, "tool": name,

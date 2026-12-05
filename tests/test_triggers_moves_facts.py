@@ -210,7 +210,8 @@ def test_what_get_content_prints_is_no_failure_of_its_own(tmp_path):
     from agent_reflect import transcript
 
     for command in ("Get-Content notes.md", "get-content notes.md", "gc x.log", "Select-String -Path x.log err"):
-        assert guard_hook.reads_files(command) and transcript._reads_files(command), command
+        assert guard_hook.reads_files(command, powershell=True), command
+        assert transcript._reads_files(command, powershell=True), command
     proc, fires = _hook(tmp_path, {**_after_success("Get-Content push.log", REJECTED + "\nExit code 1"),
                                    "tool_name": "PowerShell"}, ERROR_RULES)
     assert (proc.stdout, fires) == ("", [])
@@ -1211,3 +1212,15 @@ def test_the_agent_may_change_a_lesson_whose_block_no_longer_holds(tmp_path, mon
     save_state(State(lessons={"b1": _lesson("b1", trigger=ECHO, block=True, status="staged")}), cfg.state_file)
     monkeypatch.setenv("CLAUDECODE", "1")
     assert main(["guard", "unset", "b1"]) == 0
+
+
+def test_powershell_names_are_readers_only_for_powershell(tmp_path):
+    # macOS and Linux keep what they had: there `sls` is the Serverless CLI, and a name's case counts
+    from agent_reflect import transcript
+
+    for command in ("sls deploy", "gc --stats", "Get-Content x", "CAT x"):
+        assert not guard_hook.reads_files(command) and not transcript._reads_files(command), command
+    assert guard_hook.reads_files("cat x", powershell=True) and transcript._reads_files("CAT x", powershell=True)
+    assert transcript._looks_around("gc x", powershell=True) and not transcript._looks_around("gc x")
+    proc, fires = _hook(tmp_path, _after_success("sls deploy", REJECTED + "\nExit code 1"), ERROR_RULES)
+    assert [json.loads(line)["on"] for line in fires] == ["error"]

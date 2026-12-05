@@ -897,3 +897,10 @@ def test_subagent_title_without_its_parent_is_none(tmp_path):
     sub = tmp_path / "s1" / "subagents" / "agent-a1.jsonl"
     write_jsonl(sub, [user("диспетчерский промпт родителя")])
     assert session_title(sub) is None
+
+
+def test_a_powershell_reader_name_under_bash_still_fails_quietly(tmp_path):
+    p = tmp_path / "s.jsonl"
+    write_jsonl(p, [assistant_tool("t1", "Bash", {"command": "sls deploy"}), tool_ok("t1", "Permission denied"),
+                    assistant_tool("t2", "PowerShell", {"command": "sls err x.log"}), tool_ok("t2", "Permission denied")])
+    assert [(s.kind, s.tool) for s in read_segment(p, 0).signals] == [("silent_failure", "Bash")]
