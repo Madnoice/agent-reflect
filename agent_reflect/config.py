@@ -277,6 +277,11 @@ class Config:
     def venv_bin(self) -> Path:
         return self.repo_dir / ".venv" / "bin" / "agent-reflect"
 
+    @property
+    def venv_pythonw(self) -> Path:
+        """The venv's windowless interpreter on Windows: what Task Scheduler starts."""
+        return self.repo_dir / ".venv" / "Scripts" / "pythonw.exe"
+
     def venv_python(self, windows: bool | None = None) -> Path:
         """The venv's interpreter: `.venv\\Scripts\\python.exe` on Windows, `.venv/bin/python` elsewhere."""
         if (sys.platform == "win32") if windows is None else windows:

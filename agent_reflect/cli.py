@@ -526,8 +526,10 @@ def _cmd_install(cfg: Config, args: argparse.Namespace) -> int:
         return 1
     except FileNotFoundError as exc:  # no launchctl or systemctl at all: a Linux without systemd
         missing = Path(str(exc.filename)).name if exc.filename else "scheduler"
-        print(t(f"agent-reflect: {missing} not found: the nightly runs need launchd (macOS) or systemd (Linux, WSL2)",
-                f"agent-reflect: {missing} не найден: ночным запускам нужен launchd (macOS) или systemd (Linux, WSL2)"),
+        print(t(f"agent-reflect: {missing} not found: the nightly runs need launchd (macOS), systemd (Linux, WSL2) "
+                f"or Task Scheduler (Windows)",
+                f"agent-reflect: {missing} не найден: ночным запускам нужен launchd (macOS), systemd (Linux, WSL2) "
+                f"или Планировщик заданий (Windows)"),
               file=sys.stderr)
         return 1
     for path in paths:

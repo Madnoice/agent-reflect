@@ -1,6 +1,7 @@
 """The scheduled runs: the nightly reflect and the consolidate (launched nightly, weekly work).
 
-macOS gets two launchd agents; Linux and WSL get two systemd user timers with the same times.
+macOS gets two launchd agents; Linux and WSL get two systemd user timers with the same times; Windows two
+Task Scheduler tasks, again at the same times.
 """
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ import plistlib
 import re
 import subprocess
 from collections.abc import Mapping
+from xml.sax.saxutils import escape
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -28,6 +30,12 @@ SCHEDULED_ENV = "AGENT_REFLECT_TRIGGER"
 # systemd refuses an executable whose path holds any of these, quoted or not ("Executable name contains special
 # characters", systemd 255); a space, `%`, `$`, `#` or `;` it takes once quoted.
 _UNSTARTABLE = re.compile(r"[\"'\\\x00-\x1f\x7f]")
+
+
+# Task Scheduler's names for the two, on Windows
+TASKS = {"reflect": "agent-reflect-reflect", "consolidate": "agent-reflect-consolidate"}
+# schtasks writes in the console's OEM code page (cp866 on a Russian Windows), even into a pipe
+_SCHTASKS_TEXT = {"encoding": "oem", "errors": "replace"}
 
 
 class UnstartablePath(ValueError):
@@ -109,6 +117,59 @@ def unit_files(cfg: Config, cmd: str, environ: Mapping[str, str] | None = None) 
     return {f"{_unit(cmd)}.service": service, f"{_unit(cmd)}.timer": timer}
 
 
+def task_xml(cfg: Config, cmd: str) -> str:
+    """One scheduled command as a Task Scheduler task (schema 1.2), for `schtasks /Create /XML`.
+
+    pythonw.exe starts no console window at night, and agent_reflect.scheduled gives it the logs launchd and
+    systemd keep. A night the machine was off or asleep runs once it is on again (StartWhenAvailable); on
+    battery too, as a laptop's nights often are; the user's own token, so the user is logged on for it.
+    """
+    at = SCHEDULE[cmd]["StartCalendarInterval"]
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>agent-reflect {cmd}, nightly</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-01T{at['Hour']:02d}:{at['Minute']:02d}:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT6H</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{escape(str(cfg.venv_pythonw))}</Command>
+      <Arguments>-X utf8 -m agent_reflect.scheduled {cmd}</Arguments>
+      <WorkingDirectory>{escape(str(cfg.repo_dir))}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"""
+
+
+def _task_path(cfg: Config, cmd: str) -> Path:
+    return cfg.state_dir / f"{TASKS[cmd]}.xml"
+
+
 def _plist_path(cfg: Config, cmd: str) -> Path:
     return cfg.launch_agents_dir / f"{LABELS[cmd]}.plist"
 
@@ -129,7 +190,10 @@ def _snapshot_if_new(cfg: Config) -> None:
 def install(cfg: Config, run=proc.run, system: str | None = None) -> list[Path]:
     cfg.logs_dir.mkdir(parents=True, exist_ok=True)
     _snapshot_if_new(cfg)  # before bootstrap: RunAtLoad starts a run at once
-    if (system or host.system()) != "macos":
+    kind = system or host.system()
+    if kind == "windows":
+        return _install_windows(cfg, run)
+    if kind != "macos":
         return _install_systemd(cfg, run)
     cfg.launch_agents_dir.mkdir(parents=True, exist_ok=True)
     domain = f"gui/{os.getuid()}"
@@ -160,16 +224,39 @@ def _install_systemd(cfg: Config, run) -> list[Path]:
     return paths
 
 
-def _systemctl_quietly(run, *args: str) -> None:
-    """Best effort for uninstall: a machine without systemctl has no timer of ours to stop."""
+def _install_windows(cfg: Config, run) -> list[Path]:
+    cfg.state_dir.mkdir(parents=True, exist_ok=True)
+    paths: list[Path] = []
+    for cmd, task in TASKS.items():
+        path = _task_path(cfg, cmd)
+        path.write_text(task_xml(cfg, cmd), encoding="utf-16")  # with its BOM, as the XML says
+        run(["schtasks", "/Create", "/TN", task, "/XML", str(path), "/F"], check=True, capture_output=True,
+            text=True, **_SCHTASKS_TEXT)
+        paths.append(path)
+    return paths
+
+
+def _quietly(run, argv: list[str], **kwargs) -> None:
+    """Best effort for uninstall: a machine without the tool has nothing of ours to stop."""
     try:
-        run(["systemctl", "--user", *args], check=False, capture_output=True, text=True)
+        run(argv, check=False, capture_output=True, text=True, **kwargs)
     except FileNotFoundError:
         pass
 
 
+def _systemctl_quietly(run, *args: str) -> None:
+    _quietly(run, ["systemctl", "--user", *args])
+
+
 def uninstall(cfg: Config, run=proc.run, system: str | None = None) -> None:
-    if (system or host.system()) != "macos":
+    kind = system or host.system()
+    if kind == "windows":
+        for cmd, task in TASKS.items():
+            _quietly(run, ["schtasks", "/End", "/TN", task], **_SCHTASKS_TEXT)  # a run under way stops too
+            _quietly(run, ["schtasks", "/Delete", "/TN", task, "/F"], **_SCHTASKS_TEXT)
+            _task_path(cfg, cmd).unlink(missing_ok=True)
+        return
+    if kind != "macos":
         for cmd in LABELS:
             _systemctl_quietly(run, "disable", "--now", f"{_unit(cmd)}.timer")
             # a run under way stops too, as `launchctl bootout` stops it on macOS
