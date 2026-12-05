@@ -48,3 +48,14 @@ def test_the_logs_are_appended_to(tmp_path):
 
 def test_an_unknown_command_is_refused(tmp_path):
     assert scheduled.main(["backfill"], cli_main=lambda argv: 0, logs_dir=tmp_path) == 2
+
+
+def test_the_wrapper_imports_nothing_before_its_logs_are_open():
+    # under pythonw there is no stderr: a package broken at import would die before any log or toast
+    import subprocess
+    import sys
+
+    code = "import sys, agent_reflect.scheduled; print(sorted(m for m in sys.modules if m.startswith('agent_reflect')))"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, encoding="utf-8", check=True).stdout
+    assert out.strip() == "['agent_reflect', 'agent_reflect.scheduled']"
+    assert scheduled.COMMANDS == tuple(install.TASKS) and scheduled.SCHEDULED_ENV == install.SCHEDULED_ENV

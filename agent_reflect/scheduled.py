@@ -14,8 +14,10 @@ import sys
 import traceback
 from pathlib import Path
 
-from agent_reflect.install import SCHEDULED_ENV, TASKS
-
+# install.TASKS' commands and install.SCHEDULED_ENV, written out: nothing of the package is imported before
+# the logs are open, so a package broken at import still leaves its traceback (tests/test_scheduled.py)
+COMMANDS = ("reflect", "consolidate")
+SCHEDULED_ENV = "AGENT_REFLECT_TRIGGER"
 LOGS_DIR = Path(__file__).resolve().parents[1] / "logs"  # Config.logs_dir of the real run
 
 
@@ -33,7 +35,7 @@ def _notify(message: str, open_path: Path | None = None) -> None:
 
 def main(argv: list[str] | None = None, *, cli_main=_cli_main, notify=_notify, logs_dir: Path | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if len(argv) != 1 or argv[0] not in TASKS:
+    if len(argv) != 1 or argv[0] not in COMMANDS:
         return 2
     cmd = argv[0]
     logs = logs_dir or LOGS_DIR
