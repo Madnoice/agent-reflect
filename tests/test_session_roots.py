@@ -58,6 +58,18 @@ def test_a_session_started_in_a_worktree_records_its_main_repository(tmp_path, r
     assert record["root"] == str(resolve_project_root(str(worktree)))  # what the nightly run sees while it exists
 
 
+def test_the_payload_is_read_as_utf8_with_or_without_a_byte_order_mark(tmp_path, repo):
+    # Claude Code sends UTF-8 whatever the locale (cp1251 on a Russian Windows); a pipe from PowerShell adds a BOM
+    _, worktree = repo
+    payload = {**_payload(worktree), "transcript_path": "/t/сессия.jsonl"}
+    data = ("﻿" + json.dumps(payload, ensure_ascii=False)).encode("utf-8")
+    proc = subprocess.run([sys.executable, session_hook.__file__], input=data, capture_output=True,
+                          env={**GIT_ENV, "AGENT_REFLECT_GUARD_DIR": str(tmp_path / "hooks")}, timeout=30)
+    assert proc.returncode == 0
+    (record,) = _records(tmp_path / "hooks")
+    assert record["transcript"] == "/t/сессия.jsonl"
+
+
 def test_a_cleared_session_is_a_new_session_and_is_recorded_too(tmp_path, repo):
     _, worktree = repo
     _start(tmp_path / "hooks", _payload(worktree, source="clear", session="s2"))

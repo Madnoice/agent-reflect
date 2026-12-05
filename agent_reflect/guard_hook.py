@@ -9,7 +9,8 @@ an error is shown once a session: the agent edits the same file many times and m
 error again while it works on it, and the reminder is about the work, not the call.
 
 Stands alone on purpose (stdlib only, no import of the package): Claude Code starts it before
-every shell command and every edit, and after every shell command. The text is added as
+every shell command (Bash, or PowerShell on Windows) and every edit, and after every shell command,
+under /usr/bin/python3 or, on Windows, the venv's python.exe -I -S. The text is added as
 context beside the tool's result, and each showing is one line in the fires log, which the
 nightly run counts. It refuses a command only when it matches a lesson the user made blocking
 (`agent-reflect guard block`). Any failure here is silent, so a broken rules file can never stop a tool.
@@ -25,6 +26,7 @@ import time
 GUARD_DIR = os.environ.get("AGENT_REFLECT_GUARD_DIR") or os.path.expanduser("~/.claude/agent-reflect")
 RULES_NAME = "guard-rules.json"
 FIRES_NAME = "guard-fires.jsonl"
+ERROR_RULES_MARK = "guard-error-rules"  # there while some rule is over an error (agent_reflect.guard.sync)
 SHOWN_MAX = 3  # rules one call can bring up
 EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path"}
 SHELL_TOOLS = ("Bash", "PowerShell")  # PowerShell: Claude Code for Windows, its command in tool_input.command
@@ -187,9 +189,11 @@ def render_block(blocking: list[dict]) -> str:
 
 def main() -> int:
     try:
-        data = json.load(sys.stdin)
+        data = json.loads(sys.stdin.buffer.read().decode("utf-8-sig", errors="replace"))  # as session_hook
         tool, tool_input = data.get("tool_name"), data.get("tool_input") or {}
         event = data.get("hook_event_name") or "PreToolUse"
+        if event in AFTER_EVENTS and WINDOWS and not os.path.exists(os.path.join(GUARD_DIR, ERROR_RULES_MARK)):
+            return 0  # no rule is over an error; elsewhere a shell test in settings.json stops before Python
         command = tool_input.get("command") if tool in SHELL_TOOLS and isinstance(tool_input, dict) else None
         if event in AFTER_EVENTS:
             if tool not in SHELL_TOOLS:

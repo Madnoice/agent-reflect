@@ -536,7 +536,7 @@ def _cmd_install(cfg: Config, args: argparse.Namespace) -> int:
 
 
 def _guard_on(cfg: Config) -> int:
-    """Wire the Bash hook into settings.json and write its rules from the ledger."""
+    """Wire the hooks into settings.json and write their rules from the ledger."""
     try:
         changed = guard.install_hook(cfg)
         guard.sync(cfg, load_state(cfg.state_file))

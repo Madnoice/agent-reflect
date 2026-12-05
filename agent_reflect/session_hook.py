@@ -15,7 +15,7 @@ written for a folder that is not a linked worktree (the main checkout, a subfold
 outside git): that folder will answer the night as well as it answers now.
 
 Stands alone on purpose (stdlib only, no import of the package), as the guard hook does: it runs
-under /usr/bin/python3 before every session. It prints nothing, since what a SessionStart hook prints
+under /usr/bin/python3 (on Windows, the venv's python.exe -I -S) before every session. It prints nothing, since what a SessionStart hook prints
 goes into the session's context, and any failure here is silent. The append holds the same lock the
 nightly compaction takes, so a line written while the log is being rewritten is not lost.
 """
@@ -74,7 +74,8 @@ def wait_for_lock(fd: int) -> None:
 
 def main() -> int:
     try:
-        data = json.loads(sys.stdin.read())
+        # UTF-8 whatever the locale (cp1251 on a Russian Windows); a pipe from PowerShell puts a BOM in front
+        data = json.loads(sys.stdin.buffer.read().decode("utf-8-sig", errors="replace"))
         session, transcript, cwd = data.get("session_id"), data.get("transcript_path"), data.get("cwd")
         if not all(isinstance(v, str) and v for v in (session, transcript, cwd)):
             return 0

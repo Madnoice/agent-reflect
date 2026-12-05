@@ -95,6 +95,19 @@ def test_the_hook_shows_the_lesson_beside_a_matching_powershell_command(tmp_path
     assert "additionalContext" in proc.stdout and len(fires) == 1
 
 
+def test_the_hook_reads_its_payload_as_utf8_with_or_without_a_byte_order_mark(tmp_path):
+    # Claude Code sends UTF-8 whatever the locale (cp1251 on a Russian Windows); a pipe from PowerShell adds a BOM
+    guard_dir = tmp_path / "guard"
+    guard_dir.mkdir()
+    rule = {"id": "user:hi", "file": "", "project": "", "slug": "", "all": True, "on": "command",
+            "pattern": "привет", "text": "t"}
+    (guard_dir / guard.RULES_NAME).write_text(json.dumps({"rules": [rule]}), encoding="utf-8")
+    data = ("﻿" + json.dumps(_payload("echo привет"), ensure_ascii=False)).encode("utf-8")
+    proc = subprocess.run([sys.executable, guard_hook.__file__], input=data, capture_output=True,
+                          env={"AGENT_REFLECT_GUARD_DIR": str(guard_dir), "PATH": "/usr/bin:/bin"})
+    assert proc.returncode == 0 and b"additionalContext" in proc.stdout
+
+
 def test_the_hook_knows_the_project_by_its_cwd_too(tmp_path):
     proc, _ = _hook(tmp_path, _payload("echo =====", transcript="", cwd=PROJECT + "/lib"), RULES)
     assert "additionalContext" in proc.stdout
@@ -145,6 +158,51 @@ def _settings(cfg):
     return json.loads(cfg.claude_settings.read_text(encoding="utf-8"))
 
 
+def _hook_text(hook: dict) -> str:
+    """What a hook runs, as one line: its command and, on Windows, its arguments."""
+    return " ".join([hook.get("command", ""), *hook.get("args", [])])
+
+
+def test_windows_hook_entry_runs_the_venv_python_with_args(cfg):
+    # no shell between Claude Code and Python there: Git Bash may be missing, and PowerShell reads `\` and `"` its way
+    assert guard.hook_entry(cfg, guard.HOOK_MARK, system="windows") == {
+        "type": "command", "command": str(cfg.repo_dir / ".venv" / "Scripts" / "python.exe"),
+        "args": ["-I", "-S", "-X", "utf8", (cfg.repo_dir / "agent_reflect" / "guard_hook.py").as_posix()],
+        "timeout": 5}
+    start = guard.hook_entry(cfg, guard.SESSION_HOOK_MARK, system="windows")
+    assert start["args"][-1] == (cfg.repo_dir / "agent_reflect" / "session_hook.py").as_posix()
+
+
+def test_install_and_uninstall_find_our_args_entries(cfg):
+    cfg.claude_settings.parent.mkdir(parents=True)
+    mine = {"matcher": "^Bash$", "hooks": [{"type": "command", "command": "py", "args": ["-3", "mine.py"]}]}
+    by_hand = {"matcher": "^Bash$", "hooks": [{"type": "command", "command": r"C:\Python\python.exe",
+                                               "args": [r"D:\AI\agent-reflect\agent_reflect\guard_hook.py"]}]}
+    cfg.claude_settings.write_text(json.dumps({"hooks": {"PreToolUse": [mine, by_hand]}}))
+    assert guard.install_hook(cfg, system="windows") is True and guard.install_hook(cfg, system="windows") is False
+    hooks = _settings(cfg)["hooks"]
+    assert hooks["PreToolUse"][0] == mine and len(hooks["PreToolUse"]) == 2  # the one by hand was ours: replaced
+    for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
+        # after a command too: no shell test in front, the script itself looks for the error-rules mark
+        assert hooks[event][-1]["hooks"] == [guard.hook_entry(cfg, guard.HOOK_MARK, system="windows")]
+    assert hooks["SessionStart"][0]["hooks"] == [guard.hook_entry(cfg, guard.SESSION_HOOK_MARK, system="windows")]
+    assert guard.install_hook(cfg, system="macos") is True  # the other form is ours as well
+    assert len(_settings(cfg)["hooks"]["PreToolUse"]) == 2
+    assert guard.uninstall_hook(cfg) is True
+    assert _settings(cfg) == {"hooks": {"PreToolUse": [mine]}}
+
+
+@pytest.mark.parametrize("system", ["macos", "linux", "wsl"])
+def test_other_systems_keep_the_shell_command(cfg, system):
+    script = cfg.repo_dir / guard.HOOK_MARK
+    assert guard.hook_entry(cfg, guard.HOOK_MARK, system=system) == {
+        "type": "command", "command": f'/usr/bin/python3 "{script}" 2>/dev/null || true', "timeout": 5}
+    guard.install_hook(cfg, system=system)
+    after = _settings(cfg)["hooks"]["PostToolUse"][0]["hooks"][0]
+    mark = guard.guard_dir(cfg) / guard.ERROR_RULES_MARK
+    assert after["command"] == f'test -e "{mark}" && /usr/bin/python3 "{script}" 2>/dev/null || true'
+
+
 def test_the_hook_goes_into_settings_beside_the_users_own_and_comes_out_alone(cfg):
     cfg.claude_settings.parent.mkdir(parents=True)
     mine = {"matcher": "^(AskUserQuestion)$", "hooks": [{"type": "command", "command": "python3 nani.py"}]}
@@ -152,7 +210,7 @@ def test_the_hook_goes_into_settings_beside_the_users_own_and_comes_out_alone(cf
     assert guard.install_hook(cfg) is True and guard.install_hook(cfg) is False
     entries = _settings(cfg)["hooks"]["PreToolUse"]
     assert entries[0] == mine and entries[1]["matcher"] == guard.HOOK_MATCHER
-    assert guard.HOOK_MARK in entries[1]["hooks"][0]["command"] and str(cfg.repo_dir) in entries[1]["hooks"][0]["command"]
+    assert guard.HOOK_MARK in _hook_text(entries[1]["hooks"][0]) and str(cfg.repo_dir) in _hook_text(entries[1]["hooks"][0])
     assert _settings(cfg)["env"] == {"A": "1"}
     assert guard.uninstall_hook(cfg) is True and guard.uninstall_hook(cfg) is False
     assert _settings(cfg) == {"env": {"A": "1"}, "hooks": {"PreToolUse": [mine], "Stop": []}}
@@ -172,7 +230,7 @@ def test_the_session_start_hook_goes_in_beside_the_users_own_and_comes_out_alone
     entries = _settings(cfg)["hooks"]["SessionStart"]
     assert entries[0] == mine and "matcher" not in entries[1]  # every start: a new session, a resume, a /clear
     (hook,) = entries[1]["hooks"]
-    assert "agent_reflect/session_hook.py" in hook["command"] and str(cfg.repo_dir) in hook["command"]
+    assert "agent_reflect/session_hook.py" in _hook_text(hook) and str(cfg.repo_dir) in _hook_text(hook)
     assert guard.uninstall_hook(cfg) is True
     assert _settings(cfg) == {"hooks": {"SessionStart": [mine]}}
 
@@ -195,7 +253,7 @@ def test_a_moved_repository_replaces_its_old_hook_entry(cfg, tmp_path):
     moved = type(moved)(**{**moved.__dict__, "claude_settings": cfg.claude_settings})
     assert guard.install_hook(moved) is True
     (entry,) = _settings(cfg)["hooks"]["PreToolUse"]
-    assert str(moved.repo_dir) in entry["hooks"][0]["command"]
+    assert str(moved.repo_dir) in _hook_text(entry["hooks"][0])
 
 
 def test_guard_set_writes_the_trigger_and_the_rules_and_refuses_a_bad_one(cfg, monkeypatch, capsys):

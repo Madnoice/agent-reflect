@@ -47,6 +47,7 @@ def test_the_verify_model_can_be_set_apart_from_the_reflect_model(tmp_path):
 
 # -- a trigger over the error text -----------------------------------------------------------
 
+import io  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
 import subprocess  # noqa: E402
@@ -174,6 +175,8 @@ def _hook(tmp_path, payload, rules):
     guard_dir = tmp_path / "guard"
     guard_dir.mkdir(exist_ok=True)
     (guard_dir / guard.RULES_NAME).write_text(json.dumps({"rules": rules}), encoding="utf-8")
+    if any(rule.get("on") == "error" for rule in rules):  # as guard.sync: on Windows the hook looks for it itself
+        (guard_dir / guard.ERROR_RULES_MARK).touch()
     proc = subprocess.run([sys.executable, guard_hook.__file__], input=json.dumps(payload), text=True,
                           capture_output=True, env={"AGENT_REFLECT_GUARD_DIR": str(guard_dir), "PATH": "/usr/bin:/bin"})
     fires = guard_dir / guard.FIRES_NAME
@@ -825,9 +828,31 @@ def test_a_lesson_shown_for_its_file_is_still_shown_for_its_error(tmp_path):
     assert [json.loads(line)["on"] for line in fires] == ["path", "error"]
 
 
+def test_on_windows_the_after_hook_quits_at_once_while_no_rule_is_over_an_error(tmp_path, monkeypatch, capsys):
+    # there no shell test stands in front of it in settings.json: the script looks for the mark itself
+    assert guard_hook.ERROR_RULES_MARK == guard.ERROR_RULES_MARK
+    (tmp_path / guard.RULES_NAME).write_text(json.dumps({"rules": ERROR_RULES}), encoding="utf-8")
+    monkeypatch.setattr(guard_hook, "GUARD_DIR", str(tmp_path))
+    payload = json.dumps({"session_id": "s1", "transcript_path": TRANSCRIPT, "cwd": "/x",
+                          "hook_event_name": "PostToolUseFailure", "tool_name": "PowerShell",
+                          "tool_input": {"command": "git push"}, "error": REJECTED})
+
+    def hook(windows: bool) -> str:
+        monkeypatch.setattr(guard_hook, "WINDOWS", windows)
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(payload.encode("utf-8"))))
+        assert guard_hook.main() == 0
+        return capsys.readouterr().out
+
+    assert hook(windows=True) == ""
+    assert "уже встречалась" in hook(windows=False)  # elsewhere the shell test did it before Python started
+    (tmp_path / guard.FIRES_NAME).unlink()
+    (tmp_path / guard.ERROR_RULES_MARK).touch()
+    assert "уже встречалась" in hook(windows=True)
+
+
 def test_the_after_bash_hook_starts_python_only_while_there_are_error_rules(tmp_path):
     cfg = Config.under(tmp_path)
-    guard.install_hook(cfg)
+    guard.install_hook(cfg, system="linux")
     hooks = json.loads(cfg.claude_settings.read_text(encoding="utf-8"))["hooks"]
     marker = guard.guard_dir(cfg) / guard.ERROR_RULES_MARK
     for event in ("PostToolUse", "PostToolUseFailure"):

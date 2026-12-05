@@ -245,6 +245,12 @@ class Config:
     def venv_bin(self) -> Path:
         return self.repo_dir / ".venv" / "bin" / "agent-reflect"
 
+    def venv_python(self, windows: bool | None = None) -> Path:
+        """The venv's interpreter: `.venv\\Scripts\\python.exe` on Windows, `.venv/bin/python` elsewhere."""
+        if (sys.platform == "win32") if windows is None else windows:
+            return self.repo_dir / ".venv" / "Scripts" / "python.exe"
+        return self.repo_dir / ".venv" / "bin" / "python"
+
     @classmethod
     def _build(cls, repo_dir: Path, home: Path, user: UserSettings,
                temp_dirs: tuple[Path, ...] = TEMP_DIRS) -> "Config":
