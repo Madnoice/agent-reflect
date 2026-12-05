@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, tzinfo
 from pathlib import Path
 
-from . import reflect, session_roots
+from . import fsutil, reflect, session_roots
 from .config import Config
 from .journal import spent_summary
 from .ledger import State, parse_ts
@@ -116,7 +116,7 @@ def _write(path: Path, data: dict) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(data, ensure_ascii=False, indent=1) + "\n")
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise

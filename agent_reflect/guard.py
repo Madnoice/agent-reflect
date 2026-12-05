@@ -16,7 +16,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from agent_reflect import host
+from agent_reflect import fsutil, host
 from agent_reflect.config import Config
 from agent_reflect.ledger import State
 from agent_reflect.projects import sanitize
@@ -128,7 +128,7 @@ def _atomic_write(path: Path, text: str) -> None:
             fh.write(text)
         if mode is not None:
             os.chmod(tmp, mode)
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise

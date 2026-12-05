@@ -16,7 +16,7 @@ import json
 import os
 from pathlib import Path
 
-from agent_reflect import lock
+from agent_reflect import fsutil, lock
 from agent_reflect.config import Config
 from agent_reflect.guard import guard_dir
 from agent_reflect.session_hook import LOCK_NAME, ROOTS_NAME
@@ -79,7 +79,7 @@ def compact(cfg: Config, limit: int | None = None, exists=os.path.exists) -> boo
                 return False
             tmp = path.with_name(path.name + ".tmp")
             tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in kept), encoding="utf-8")
-            os.replace(tmp, path)
+            fsutil.replace(tmp, path)
     except OSError:
         return False
     return True

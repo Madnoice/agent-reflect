@@ -9,7 +9,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_reflect import proc
+from agent_reflect import fsutil, proc
 from agent_reflect.config import Config
 from agent_reflect.projects import GIT_TIMEOUT_S
 
@@ -160,7 +160,7 @@ def write_atomic(path: Path, text: str) -> None:
         with os.fdopen(fd, "wb") as f:
             f.write(text.encode("utf-8"))
         os.chmod(tmp, mode)
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -202,7 +202,7 @@ def backup(cfg: Config, run_id: str, target: Target) -> None:
         manifest.append({"src": str(src), "saved": str(saved)})
     tmp = manifest_path.with_suffix(".tmp")
     tmp.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    os.replace(tmp, manifest_path)
+    fsutil.replace(tmp, manifest_path)
 
 
 def rollback(cfg: Config, run_id: str) -> list[Path]:
@@ -225,7 +225,7 @@ def _write_atomic_bytes(dest: Path, data: bytes, mode_from: Path) -> None:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
         os.chmod(tmp, mode)
-        os.replace(tmp, dest)
+        fsutil.replace(tmp, dest)
     except BaseException:
         try:
             os.unlink(tmp)

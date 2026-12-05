@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 from urllib.parse import quote
 
-from . import chart, effect, health, host, i18n, memory_reads, proc, recent, usage
+from . import chart, effect, fsutil, health, host, i18n, memory_reads, proc, recent, usage
 from .config import Config
 from .i18n import quoted, t
 from .ledger import Lesson, parse_ts
@@ -528,7 +528,7 @@ def _write(path: Path, text: str) -> Path:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(scrub(text).encode("utf-8"))
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)

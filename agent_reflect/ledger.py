@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
-from agent_reflect import lock
+from agent_reflect import fsutil, lock
 
 # "retired": the user took its line out of the index with `retire`; its file stays, and a repeat brings it back
 LESSON_STATUSES = ("live", "staged", "promoted", "rejected", "user_owned", "removed", "retired")
@@ -157,7 +157,7 @@ def save_state(state: State, path: Path) -> None:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)

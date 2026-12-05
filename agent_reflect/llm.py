@@ -120,7 +120,8 @@ def run_structured(cfg: Config, model: str, prompt: str, schema: dict, runner: R
     except subprocess.TimeoutExpired:
         raise LlmError(f"claude timed out after {cfg.llm_timeout_s}s") from None
     except OSError as e:
-        raise LlmError(f"claude could not be started: {e}") from None
+        raise LlmError(f"claude could not be started: {e}; if it lives elsewhere, set claude_bin in "
+                       f"~/.config/agent-reflect/config.toml") from None
     if proc.returncode != 0:
         head = f"claude exited with code {proc.returncode}"
         reason = _exit_reason(proc.stderr, proc.stdout)

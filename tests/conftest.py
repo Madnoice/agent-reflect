@@ -12,10 +12,12 @@ from agent_reflect import i18n
 def _russian_by_default(monkeypatch, tmp_path_factory):
     """The suite was written against the Russian texts; a test that checks English sets it itself.
 
-    "auto" never reads the machine running the tests: no macOS preferences, no locale variables.
+    "auto" never reads the machine running the tests: no macOS preferences, no Windows display language,
+    no locale variables.
     """
     missing = tmp_path_factory.mktemp("no-prefs") / "GlobalPreferences.plist"
     monkeypatch.setattr(i18n, "global_prefs", lambda: missing)
+    monkeypatch.setattr(i18n, "ui_lcid", lambda: None)
     for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
         monkeypatch.delenv(var, raising=False)
     # a suite run from a Claude Code shell is still the user's: a test that needs the agent sets it itself

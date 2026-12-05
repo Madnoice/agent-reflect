@@ -8,6 +8,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from agent_reflect import fsutil
 from agent_reflect.config import Config
 from agent_reflect.ledger import Lesson, State, normalize_cue
 from agent_reflect.promptkit import error_text
@@ -69,7 +70,7 @@ def _atomic_write(path: Path, data: bytes) -> None:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
