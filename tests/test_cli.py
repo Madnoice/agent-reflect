@@ -1075,3 +1075,16 @@ def test_a_broken_report_never_fails_the_run(cfg, monkeypatch, dubai):
     assert not sent and len(_of_type(cfg, "run")) == 1
     log = (cfg.logs_dir / "reflect.log").read_text(encoding="utf-8")
     assert "night report not written" in log and "abcdef123456" not in log
+
+
+def test_output_survives_a_stdout_of_another_code_page(cfg, monkeypatch):
+    # Windows writes a pipe (Claude Code's shell tools, Git Bash, a redirect) in its ANSI code page: cp1252
+    # has neither Cyrillic nor the arrow, and the print failed after the rule was saved but before it was synced
+    import io
+    import sys
+
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
+    assert cli.main(["guard", "add", "phone", r"\bemulator\b", "--text", "Не запускай эмулятор"]) == 0
+    sys.stdout.flush()
+    assert "phone: /\\bemulator\\b/ → все проекты" in raw.getvalue().decode("utf-8")

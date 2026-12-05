@@ -966,7 +966,18 @@ def _parser() -> argparse.ArgumentParser:
 SCHEDULED = tuple(launchd.LABELS)
 
 
+def _utf8_streams() -> None:
+    """Print UTF-8 whatever the stream would take. On Windows a pipe (Claude Code's shell tools, Git Bash, a
+    redirect) gets the ANSI code page, which has no arrows and, in cp1252, no Cyrillic: a print failing
+    there would stop a command after its work was done and before the rest of it."""
+    for stream in (sys.stdout, sys.stderr):
+        encoding = (getattr(stream, "encoding", None) or "").replace("-", "").replace("_", "").lower()
+        if encoding != "utf8" and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8_streams()
     try:
         args = _parser().parse_args(argv)
     except SystemExit as exc:
