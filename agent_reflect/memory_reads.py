@@ -14,9 +14,10 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from agent_reflect import projects as projects_mod
 from agent_reflect.config import Config
 from agent_reflect.ledger import parse_ts
-from agent_reflect.projects import sanitize
+from agent_reflect.projects import sanitize, slashed, slug_key
 from agent_reflect.transcript import list_transcripts
 
 WINDOW_DAYS = 30
@@ -40,14 +41,21 @@ def _listed(name: str) -> bool:
 class Matcher:
     """The memory and notes files one tool call reads, as (directory, file name) pairs."""
 
-    def __init__(self, cfg: Config):
-        home = rf"(?:{re.escape(str(cfg.home))}|~|\$HOME|\$\{{HOME\}})"
+    def __init__(self, cfg: Config, windows: bool | None = None):
+        # On Windows a path comes with `\` or `/`, in any case, and from Git Bash as /c/Users/...: the text is
+        # matched with `/` (slashed) and without case
+        self.windows = projects_mod.IS_WINDOWS if windows is None else windows
+        homes = [re.escape(slashed(str(cfg.home), self.windows))]
+        if self.windows and str(cfg.home)[1:2] == ":":
+            homes.append(re.escape("/" + str(cfg.home)[0].lower() + slashed(str(cfg.home)[2:], True)))
+        home = rf"(?:{'|'.join(homes)}|~|\$HOME|\$\{{HOME\}})"
         projects = re.escape(cfg.projects_dir.relative_to(cfg.home).as_posix())
         notes = re.escape(_notes_dir(cfg).relative_to(cfg.home).as_posix())
+        flags = re.IGNORECASE if self.windows else 0
         self.projects_dir = cfg.projects_dir
         self.notes_dir = _notes_dir(cfg)
-        self.memory_re = re.compile(rf"{home}/{projects}/(?P<project>[^/\s\"'`]+)/memory/{_NAME}")
-        self.notes_re = re.compile(rf"{home}/{notes}/{_NAME}")
+        self.memory_re = re.compile(rf"{home}/{projects}/(?P<project>[^/\s\"'`]+)/memory/{_NAME}", flags)
+        self.notes_re = re.compile(rf"{home}/{notes}/{_NAME}", flags)
 
     def _target(self, m: re.Match) -> tuple[Path, str] | None:
         name = m.group("name")
@@ -62,6 +70,7 @@ class Matcher:
             path = tool_input.get("file_path") if isinstance(tool_input, dict) else None
             if not isinstance(path, str):
                 return []
+            path = slashed(path, self.windows)
             m = self.memory_re.fullmatch(path) or self.notes_re.fullmatch(path)
             target = self._target(m) if m else None
             return [target] if target else []
@@ -71,6 +80,7 @@ class Matcher:
             text = "\n".join(v for v in tool_input.values() if isinstance(v, str))
         else:
             text = tool_input if isinstance(tool_input, str) else ""
+        text = slashed(text, self.windows)
         found = [self._target(m) for regex in (self.memory_re, self.notes_re) for m in regex.finditer(text)]
         return list(dict.fromkeys(t for t in found if t))
 
@@ -103,11 +113,11 @@ def _tool_calls(path: Path):
 def location_name(cfg: Config, folder: str) -> str:
     """A project folder's name for the digest: the repo's name, else the slug past the repos' parent or home."""
     for name, root in cfg.repos.items():
-        if sanitize(str(root)) == folder:
+        if slug_key(sanitize(str(root))) == slug_key(folder):
             return name
     parents = {sanitize(str(root.parent)) for root in cfg.repos.values()} | {sanitize(str(cfg.home))}
     for prefix in sorted(parents, key=len, reverse=True):
-        if folder.startswith(prefix + "-") and len(folder) > len(prefix) + 1:
+        if slug_key(folder).startswith(slug_key(prefix) + "-") and len(folder) > len(prefix) + 1:
             return folder[len(prefix) + 1:]
     return folder
 

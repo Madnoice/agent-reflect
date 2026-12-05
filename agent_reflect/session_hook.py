@@ -50,7 +50,7 @@ def linked_worktree_root(cwd: str):
     # in the main checkout (and any subfolder of it) the two are the same .git
     if git_dir == common or not common.endswith("/.git") or len(common) <= len("/.git"):
         return None
-    return common[: -len("/.git")]
+    return os.path.normpath(common[: -len("/.git")])  # git says C:/x on Windows, whose paths are C:\x
 
 
 def wait_for_lock(fd: int) -> None:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 
 import pytest
@@ -63,6 +63,20 @@ def _files(result: dict, location: str) -> dict[str, dict]:
 
 def _reads(result: dict, location: str) -> dict[str, int]:
     return {name: f["reads"] for name, f in _files(result, location).items()}
+
+
+def test_on_windows_a_memory_file_is_known_by_backslashes_git_bash_paths_and_any_case():
+    """Claude Code for Windows reads C:\\Users\\u\\...; its Bash tool (Git Bash) names /c/Users/u/..."""
+    cfg = SimpleNamespace(home=PureWindowsPath(r"C:\Users\u"),
+                          projects_dir=PureWindowsPath(r"C:\Users\u\.claude\projects"))
+    matcher = memory_reads.Matcher(cfg, windows=True)
+    memory = PureWindowsPath(r"C:\Users\u\.claude\projects\D--AI\memory")
+    assert matcher.files("Read", {"file_path": r"c:\users\u\.claude\projects\D--AI\memory\feedback_a.md"}) == [
+        (memory, "feedback_a.md")]
+    seen = matcher.files("Bash", {"command": "cat /c/Users/u/.claude/projects/D--AI/memory/feedback_a.md"})
+    assert seen == [(memory, "feedback_a.md")]
+    posix = memory_reads.Matcher(cfg, windows=False)
+    assert posix.files("Read", {"file_path": r"C:\Users\u\.claude\projects\D--AI\memory\feedback_a.md"}) == []
 
 
 def test_a_read_of_a_memory_file_counts_once_per_call_and_keeps_the_latest_time(env):

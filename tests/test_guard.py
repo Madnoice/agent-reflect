@@ -206,3 +206,22 @@ def test_guard_set_writes_the_trigger_and_the_rules_and_refuses_a_bad_one(cfg, m
     assert main(["guard", "test", "echo", "====="]) == 0 and capsys.readouterr().out.startswith("a1  ")
     assert main(["guard", "list"]) == 0 and "a1  показывается, сработал: 0" in capsys.readouterr().out
     assert main(["guard", "unset", "a1"]) == 0 and load_state(cfg.state_file).lessons["a1"].trigger == ""
+
+
+def test_the_hook_knows_the_project_from_a_windows_transcript_path_in_any_drive_case():
+    """Claude Code for Windows hands the hook backslashed paths, and the drive letter's case varies."""
+    rules = guard.rules(State(lessons={"a1": lesson("a1", project=r"D:\AI")}))
+    transcript = r"C:\Users\u\.claude\projects\d--AI\s1.jsonl"
+    hits = guard_hook.matching(rules, "command", "echo =====", transcript, r"c:\elsewhere", windows=True)
+    assert [r["id"] for r in hits] == ["a1"]
+    by_cwd = guard_hook.matching(rules, "command", "echo =====", "", r"d:\ai\lib", windows=True)
+    assert [r["id"] for r in by_cwd] == ["a1"]
+    assert guard_hook.matching(rules, "command", "echo =====", transcript, r"c:\elsewhere", windows=False) == []
+
+
+def test_a_path_trigger_with_slashes_matches_a_backslashed_windows_path():
+    rules = guard.rules(State(lessons={"a1": lesson("a1", project=r"D:\AI", trigger="",
+                                                    path_trigger=r"openwebui/tools/[^/]+\.py$")}))
+    text = guard_hook.path_text(r"D:\AI\OpenWebUI\tools\x.py", windows=True)
+    hits = guard_hook.matching(rules, "path", text, "", r"D:\AI", windows=True)
+    assert text == "D:/AI/OpenWebUI/tools/x.py" and [r["id"] for r in hits] == ["a1"]

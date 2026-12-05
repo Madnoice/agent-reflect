@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_reflect import guard, guard_hook
+from agent_reflect import guard, guard_hook, projects
 from agent_reflect.cli import main
 from agent_reflect.config import Config
 from agent_reflect.ledger import Lesson, State, load_state, save_state
@@ -75,6 +75,12 @@ def panel_work():
 def test_a_segment_keeps_the_files_the_agent_edited_once_each_in_order(tmp_path):
     seg = segment_of(tmp_path, panel_work())
     assert seg.edited == (MOD_FILE, "/proj/notes.md", "/proj/a.ipynb")
+
+
+def test_on_windows_the_edited_files_have_slashes_as_path_triggers_see_them(tmp_path, monkeypatch):
+    monkeypatch.setattr(projects, "IS_WINDOWS", True)
+    seg = segment_of(tmp_path, [user("поправь"), call("t1", "Edit", {"file_path": r"D:\AI\openwebui\tools\x.py"})])
+    assert seg.edited == ("D:/AI/openwebui/tools/x.py",)
 
 
 def test_the_dialogue_names_the_files_edited_after_a_message(tmp_path):

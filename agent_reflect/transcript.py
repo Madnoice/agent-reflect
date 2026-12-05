@@ -9,6 +9,7 @@ from pathlib import Path
 from agent_reflect import health as _health
 from agent_reflect.health import HealthEvent
 from agent_reflect.i18n import t
+from agent_reflect.projects import slashed, slug_key
 from agent_reflect.promptkit import squash
 from agent_reflect.scrub import scrub
 from agent_reflect.usage import LessonRead, lesson_ids
@@ -266,7 +267,8 @@ def _edited_file(name: str, inp) -> str:
     """The file a tool call writes to, one line and scrubbed; "" for any other call."""
     key = EDIT_TOOLS.get(name)
     path = inp.get(key) if key and isinstance(inp, dict) else None
-    return _clip(_one_line(path), _FILE_MAX) if isinstance(path, str) and path.strip() else ""
+    # on Windows with `/`, as the hook gives a path trigger the file being edited
+    return _clip(_one_line(slashed(path)), _FILE_MAX) if isinstance(path, str) and path.strip() else ""
 
 
 def _same_input(name: str, inp) -> str:
@@ -715,15 +717,16 @@ def read_segment(path: Path, start: int) -> Segment:
     )
 
 
-def list_transcripts(projects_dir: Path, exclude_prefixes: tuple[str, ...]) -> list[Path]:
+def list_transcripts(projects_dir: Path, exclude_prefixes: tuple[str, ...], windows: bool | None = None) -> list[Path]:
     """Session transcripts and their subagents' ones, oldest first.
 
-    Project folders named with an excluded prefix are skipped; a file that vanishes
-    or cannot be read is left out, and nothing here raises.
+    Project folders named with an excluded prefix are skipped (on Windows whatever the case); a file that
+    vanishes or cannot be read is left out, and nothing here raises.
     """
     found: list[tuple[float, str, Path]] = []
+    excluded = tuple(slug_key(prefix, windows) for prefix in exclude_prefixes)
     try:
-        dirs = [d for d in projects_dir.iterdir() if d.is_dir() and not d.name.startswith(exclude_prefixes)]
+        dirs = [d for d in projects_dir.iterdir() if d.is_dir() and not slug_key(d.name, windows).startswith(excluded)]
     except OSError:
         return []
     for d in dirs:

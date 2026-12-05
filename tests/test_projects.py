@@ -3,7 +3,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from agent_reflect.projects import memory_dir_for, resolve_project_root, sanitize
+from agent_reflect.projects import canonical_root, memory_dir_for, resolve_project_root, sanitize, slashed, slug_key, under
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -66,3 +66,35 @@ def test_resolve_git_call_times_out_and_a_timeout_falls_back():
     assert resolve_project_root("/x/repo/.claude/worktrees/gone", run=hung) == Path("/x/repo")
     assert resolve_project_root("/x/plain", run=hung) is None
     assert seen == [30, 30]
+
+
+def test_a_windows_root_has_one_form_whatever_the_drive_case_or_slashes():
+    """Cursor says d:\\AI, git says D:/AI: one project must have one key in the ledger."""
+    assert canonical_root("d:\\AI\\", windows=True) == r"D:\AI"
+    assert canonical_root("D:/AI", windows=True) == r"D:\AI"
+    assert canonical_root("d:/AI/openwebui/../x", windows=True) == r"D:\AI\x"
+    assert canonical_root("/home/u/x/", windows=False) == "/home/u/x"
+
+
+def test_windows_paths_compare_by_slash_and_without_case():
+    assert slashed(r"D:\AI\x.py", windows=True) == "D:/AI/x.py"
+    assert slashed(r"a\b", windows=False) == r"a\b"  # a POSIX file name may hold a backslash
+    assert under(r"d:\ai\tools", "D:/AI", windows=True) and under(r"D:\AI", r"d:\ai", windows=True)
+    assert not under(r"D:\AIx", r"D:\AI", windows=True)
+    assert under("/a/b", "/a", windows=False) and not under("/A/b", "/a", windows=False)
+    assert slug_key("d--AI", windows=True) == slug_key("D--ai", windows=True)
+    assert slug_key("d--AI", windows=False) != slug_key("D--AI", windows=False)
+
+
+def test_git_on_windows_gives_the_root_in_its_one_form():
+    def git(*a, **k):
+        return subprocess.CompletedProcess(a, 0, stdout="d:/AI/repo/.git\n", stderr="")
+
+    assert str(resolve_project_root(r"d:\AI\repo\src", run=git, windows=True)) == r"D:\AI\repo"
+
+
+def test_a_removed_worktree_under_a_windows_path_still_names_its_repository():
+    def boom(*a, **k):
+        raise FileNotFoundError("git")
+
+    assert str(resolve_project_root(r"C:\r\.claude\worktrees\gone", run=boom, windows=True)) == r"C:\r"

@@ -27,6 +27,9 @@ RULES_NAME = "guard-rules.json"
 FIRES_NAME = "guard-fires.jsonl"
 SHOWN_MAX = 3  # rules one call can bring up
 EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path"}
+# Claude Code for Windows gives backslashed paths with the drive letter in either case: compared there by
+# slash and without case, as agent_reflect.projects does (this file imports no package)
+WINDOWS = os.name == "nt"
 USER_PREFIX = "user:"
 _FIRES_TAIL = 262_144  # of the fires log read to see what this session was already shown
 _OUTPUT_EDGE = 10_000  # of a long output, its start and its end are matched: errors print at either
@@ -62,19 +65,28 @@ def shell_text(command: str) -> str:
     return _HEREDOC_RE.sub(lambda m: m.group(1), command)
 
 
-def matching(rules: list, on: str, text: str, transcript: str, cwd: str) -> list[dict]:
+def path_text(path: str, windows: bool | None = None) -> str:
+    """A file's path as path triggers see it: with `/` on Windows too."""
+    return path.replace("\\", "/") if (WINDOWS if windows is None else windows) else path
+
+
+def matching(rules: list, on: str, text: str, transcript: str, cwd: str, windows: bool | None = None) -> list[dict]:
     """The rules for `on` of this session's project (or of every project) whose pattern the text matches."""
+    windows = WINDOWS if windows is None else windows
+    key = (lambda s: path_text(s, True).casefold()) if windows else (lambda s: s)
+    transcript, cwd = key(transcript), key(cwd)
+    flags = re.IGNORECASE if windows and on == "path" else 0
     hits = []
     for rule in rules:
         if not isinstance(rule, dict) or rule.get("on", "command") != on:
             continue
-        slug, project = str(rule.get("slug", "")), str(rule.get("project", ""))
+        slug, project = key(str(rule.get("slug", ""))), key(str(rule.get("project", "")))
         in_project = rule.get("all") is True or (bool(slug) and f"/projects/{slug}/" in transcript) or (
             bool(project) and (cwd == project or cwd.startswith(project + "/")))
         if not in_project:
             continue
         try:
-            if re.search(str(rule.get("pattern", "")), text):
+            if re.search(str(rule.get("pattern", "")), text, flags):
                 hits.append(rule)
         except re.error:
             continue
@@ -189,6 +201,7 @@ def main() -> int:
             text = shell_text(text) if isinstance(text, str) else text
         elif tool in EDIT_TOOLS:
             on, text = "path", tool_input.get(EDIT_TOOLS[tool])
+            text = path_text(text) if isinstance(text, str) else text
         else:
             return 0
         if not isinstance(text, str) or not text:

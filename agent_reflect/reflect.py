@@ -14,7 +14,7 @@ from agent_reflect.config import Config
 from agent_reflect.guard_hook import shell_text
 from agent_reflect.ledger import Lesson, State, normalize_cue, parse_ts, snapshot_baseline
 from agent_reflect.llm import LlmError, run_structured, take_spent
-from agent_reflect.projects import memory_dir_for, resolve_project_root
+from agent_reflect.projects import canonical_root, memory_dir_for, resolve_project_root
 from agent_reflect.memory import (
     MemoryIndexError,
     MemoryWriteError,
@@ -831,7 +831,7 @@ def project_for(cfg: Config, cwd: str | None, noted: str | None = None) -> Path 
     """
     root = resolve_project_root(cwd)
     if root is None and noted:
-        root = Path(noted)
+        root = Path(canonical_root(noted))
     if root is None or any(Path(root).is_relative_to(d) for d in cfg.no_project_roots):
         return None
     return root

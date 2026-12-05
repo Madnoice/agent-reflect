@@ -135,6 +135,17 @@ def test_list_transcripts_top_level_sorted_and_excluded(tmp_path):
     assert list_transcripts(tmp_path, ("excl",)) == [b, a]
 
 
+def test_own_project_folders_are_skipped_on_windows_whatever_the_drive_case(tmp_path):
+    """Claude Code names one folder d--AI-x or D--AI-x as the session's cwd was spelled: both are ours."""
+    own = tmp_path / "d--AI-agent-reflect" / "s.jsonl"
+    other = tmp_path / "D--AI" / "t.jsonl"
+    for f in (own, other):
+        write_jsonl(f, [user("x")])
+    assert list_transcripts(tmp_path, ("D--AI-agent-reflect",), windows=True) == [other]
+    assert list_transcripts(tmp_path, ("D--AI-agent-reflect",), windows=False) == sorted(
+        [own, other], key=lambda p: (p.stat().st_mtime, str(p)))
+
+
 def test_unknown_entries_and_garbage_ignored(tmp_path):
     p = tmp_path / "s.jsonl"
     write_jsonl(p, [{"type": "atis-latch"}], tail="")
