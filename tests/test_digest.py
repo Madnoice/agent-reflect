@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 
@@ -146,7 +147,7 @@ def test_notify_falls_back_to_osascript():
                       'display notification "say \\"hi\\" \\\\ there" with title "agent-reflect"']]
 
 
-@pytest.mark.parametrize("system", ["macos", "wsl", "linux"])
+@pytest.mark.parametrize("system", ["macos", "wsl", "linux", "windows"])
 def test_notify_never_raises(system, tmp_path, monkeypatch):
     def boom(cmd, **kw):
         raise subprocess.TimeoutExpired(cmd, 1)
@@ -256,6 +257,33 @@ def test_notify_on_wsl_with_an_unreadable_wsl_conf_falls_back_to_mnt(tmp_path, m
     calls = []
     digest.notify("m", system="wsl", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
     assert calls[0][0] == "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+
+
+def test_windows_toast_runs_powershell_directly():
+    calls = []
+    ps = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+    report = PureWindowsPath(r"C:\Users\Иван\agent-reflect\reports\2026-10-23.md")
+    digest.notify("m", report, title="🌙 t", group=digest.NIGHT_GROUP, system="windows",
+                  run=lambda cmd, **kw: calls.append((cmd, kw["env"])),
+                  which=lambda name: ps if name == "powershell.exe" else None)
+    [(cmd, env)] = calls  # no wslpath: the path is Windows' own
+    assert cmd[:4] == [ps, "-NoProfile", "-NonInteractive", "-Command"]
+    assert env["AGENT_REFLECT_TOAST_TITLE"] == "🌙 t" and env["AGENT_REFLECT_TOAST_MESSAGE"] == "m"
+    assert env["AGENT_REFLECT_TOAST_GROUP"] == "agent-reflect.night"
+    assert env["AGENT_REFLECT_TOAST_OPEN"] == ("file:///C:/Users/%D0%98%D0%B2%D0%B0%D0%BD/agent-reflect/reports/"
+                                               "2026-10-23.md")
+    assert env.get("WSLENV") == os.environ.get("WSLENV")  # nothing to carry across
+
+
+def test_windows_toast_without_powershell_on_path(monkeypatch):
+    calls = []
+    monkeypatch.setenv("SystemRoot", r"D:\Win")
+    digest.notify("m", system="windows", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
+    assert calls[0][0] == r"D:\Win\System32\WindowsPowerShell\v1.0\powershell.exe"
+    monkeypatch.delenv("SystemRoot")
+    calls.clear()
+    digest.notify("m", system="windows", run=lambda cmd, **kw: calls.append(cmd), which=lambda name: None)
+    assert calls[0][0] == r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 
 
 def test_notify_on_linux_uses_notify_send():
