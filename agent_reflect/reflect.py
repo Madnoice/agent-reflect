@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
 from collections import Counter
 from dataclasses import dataclass, replace
@@ -14,7 +15,7 @@ from agent_reflect.config import Config
 from agent_reflect.guard_hook import shell_text
 from agent_reflect.ledger import Lesson, State, normalize_cue, parse_ts, snapshot_baseline
 from agent_reflect.llm import LlmError, run_structured, take_spent
-from agent_reflect.projects import canonical_root, memory_dir_for, resolve_project_root
+from agent_reflect.projects import canonical_root, memory_dir_for, resolve_project_root, under
 from agent_reflect.memory import (
     MemoryIndexError,
     MemoryWriteError,
@@ -833,11 +834,27 @@ def project_for(cfg: Config, cwd: str | None, noted: str | None = None) -> Path 
     root = resolve_project_root(cwd)
     if root is None and noted:
         root = Path(canonical_root(noted))
-    if root is None and cwd and cfg.folder_for(cwd) is not None:
+    if root is None and cwd and _outside_git_in_a_folder(cfg, cwd):
         root = Path(canonical_root(cwd))
     if root is None or any(Path(root).is_relative_to(d) for d in cfg.no_project_roots):
         return None
     return root
+
+
+def _outside_git_in_a_folder(cfg: Config, cwd: str) -> bool:
+    """True for a folder still there, in one the config lists, with no repository at it or above it up to
+    that folder. A folder gone since, or a repository git did not answer for (git missing, "dubious
+    ownership"), would make a project whose memory no session loads."""
+    folder = cfg.folder_for(cwd)
+    if folder is None or not os.path.isdir(cwd):
+        return False
+    here = Path(cwd)
+    for place in (here, *here.parents):
+        if not under(str(place), str(folder)):
+            break
+        if (place / ".git").exists():
+            return False
+    return True
 
 
 @dataclass

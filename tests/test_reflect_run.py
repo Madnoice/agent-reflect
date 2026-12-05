@@ -1037,6 +1037,7 @@ def test_a_session_in_a_listed_folder_is_a_project(env, monkeypatch):
     folder = env.tmp / "work"
     cfg = replace(env.cfg, folders=(folder,))
     start = folder / "notes"
+    start.mkdir(parents=True)
     env.add("f", _signal_entries(cwd=str(start)), slug=sanitize(str(start)))
     env.add("o", _signal_entries(session="s2", cwd=str(env.tmp / "elsewhere")), slug="-elsewhere")
     result = run(cfg, env.state, now=NOW, llm=Calls(result=NEW_HIGH))
@@ -1062,3 +1063,19 @@ def test_git_still_wins_inside_a_listed_folder(env, monkeypatch):
     run(cfg, env.state, now=NOW, llm=Calls(result=NEW_HIGH))
     (lesson,) = env.state.lessons.values()
     assert lesson.project_root == str(env.root)
+
+
+def test_a_start_folder_that_is_gone_or_in_a_repository_git_cannot_read_is_no_project(env, monkeypatch):
+    # a folder removed since (a clone deleted before the night), or a repository git did not answer for
+    # (git missing, "dubious ownership"): a folder project there would get lessons no session loads
+    from dataclasses import replace
+
+    monkeypatch.setattr(reflect, "resolve_project_root", lambda cwd: None)
+    folder = env.tmp / "work"
+    (folder / "repo" / ".git").mkdir(parents=True)
+    (folder / "repo" / "src").mkdir()
+    cfg = replace(env.cfg, folders=(folder,))
+    env.add("gone", _signal_entries(cwd=str(folder / "gone")), slug="-gone")
+    env.add("repo", _signal_entries(session="s2", cwd=str(folder / "repo" / "src")), slug="-repo")
+    result = run(cfg, env.state, now=NOW, llm=Calls(result=NEW_HIGH))
+    assert result["outcomes"]["no_project"] == 2 and env.state.lessons == {}
