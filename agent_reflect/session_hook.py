@@ -40,7 +40,8 @@ def linked_worktree_root(cwd: str):
     try:
         proc = subprocess.run(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-dir",
                                "--git-common-dir"],
-                              capture_output=True, text=True, check=False, timeout=GIT_TIMEOUT_S)
+                              capture_output=True, encoding="utf-8", errors="replace", check=False,
+                              timeout=GIT_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         return None
     lines = (proc.stdout or "").strip().split("\n")
@@ -50,7 +51,10 @@ def linked_worktree_root(cwd: str):
     # in the main checkout (and any subfolder of it) the two are the same .git
     if git_dir == common or not common.endswith("/.git") or len(common) <= len("/.git"):
         return None
-    return os.path.normpath(common[: -len("/.git")])  # git says C:/x on Windows, whose paths are C:\x
+    root = common[: -len("/.git")]
+    if len(root) == 2 and root[1] == ":":  # a repository at a drive's root: "D:" alone is relative
+        root += "/"
+    return os.path.normpath(root)  # git says C:/x on Windows, whose paths are C:\x
 
 
 def wait_for_lock(fd: int) -> None:

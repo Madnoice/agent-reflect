@@ -100,3 +100,12 @@ def test_a_removed_worktree_under_a_windows_path_still_names_its_repository():
         raise FileNotFoundError("git")
 
     assert str(resolve_project_root(r"C:\r\.claude\worktrees\gone", run=boom, windows=True)) == r"C:\r"
+
+
+def test_a_repository_at_a_drive_root_is_rooted_there():
+    # git says D:/.git; "D:" alone is a relative path on that drive, and its slug is not Claude Code's D--
+    class Done:
+        returncode, stdout = 0, "D:/.git\n"
+
+    root = resolve_project_root("D:/", run=lambda *a, **k: Done(), windows=True)
+    assert str(root) == "D:\\" and sanitize(str(root)) == "D--"

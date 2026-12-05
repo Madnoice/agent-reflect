@@ -66,7 +66,9 @@ def _git_main_root(cwd: str, run) -> str | None:
     out = (getattr(done, "stdout", "") or "").strip()
     if not out.endswith("/.git"):
         return None
-    return out[: -len("/.git")] if len(out) > len("/.git") else None
+    root = out[: -len("/.git")] if len(out) > len("/.git") else None
+    # a repository at a drive's root: git says D:/.git, and "D:" alone is a relative path on that drive
+    return root + "/" if root and re.fullmatch(r"[A-Za-z]:", root) else root
 
 
 def resolve_project_root(cwd: str | None, run=proc.run, windows: bool | None = None) -> Path | None:

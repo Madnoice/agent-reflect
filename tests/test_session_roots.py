@@ -182,3 +182,18 @@ def test_the_compaction_waits_for_the_lock_the_hook_holds(cfg):
         assert worker.is_alive() and done == []
     worker.join(timeout=10)
     assert done == [True] and session_roots.load(cfg) == {}
+
+
+def test_the_hook_finds_the_main_checkout_reading_git_as_utf8(repo):
+    # an EncodingWarning here is an error where PYTHONWARNDEFAULTENCODING=1 (tests-windows)
+    main, worktree = repo
+    assert session_hook.linked_worktree_root(str(worktree)) == str(main)
+
+
+def test_a_worktree_of_a_repository_at_a_drive_root_notes_the_drive(monkeypatch):
+    # git says D:/.git; "D:" alone is a relative path on that drive (as projects._git_main_root)
+    class Done:
+        returncode, stdout = 0, "D:/.git/worktrees/wt\nD:/.git\n"
+
+    monkeypatch.setattr(session_hook.subprocess, "run", lambda *a, **k: Done())
+    assert session_hook.linked_worktree_root("D:/wt") == os.path.normpath("D:/")
