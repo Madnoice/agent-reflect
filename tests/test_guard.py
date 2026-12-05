@@ -12,6 +12,7 @@ from agent_reflect import guard, guard_hook
 from agent_reflect.cli import main
 from agent_reflect.config import Config
 from agent_reflect.ledger import Lesson, State, load_state, save_state
+from agent_reflect.projects import sanitize
 
 PROJECT = "/Users/u/git/app"
 TRIGGER = r"\becho\s+=+"
@@ -300,3 +301,27 @@ def test_a_path_trigger_with_slashes_matches_a_backslashed_windows_path():
     text = guard_hook.path_text(r"D:\AI\OpenWebUI\tools\x.py", windows=True)
     hits = guard_hook.matching(rules, "path", text, "", r"D:\AI", windows=True)
     assert text == "D:/AI/OpenWebUI/tools/x.py" and [r["id"] for r in hits] == ["a1"]
+
+
+def test_folder_lessons_fire_only_in_their_own_transcripts(cfg, tmp_path):
+    # a folder project's lesson goes by its transcripts' folder alone: by the session's cwd it would fire
+    # in every repository and every folder project below it too
+    from dataclasses import replace
+
+    folder = tmp_path / "work"
+    (folder / "repo" / ".git").mkdir(parents=True)
+    cfg = replace(cfg, folders=(folder,))
+    guard.sync(cfg, State(lessons={"f1": lesson("f1", project=str(folder)),
+                                   "r1": lesson("r1", project=str(folder / "repo"))}))
+    rules = json.loads((guard.guard_dir(cfg) / guard.RULES_NAME).read_text(encoding="utf-8"))["rules"]
+    by_id = {r["id"]: r for r in rules}
+    assert (by_id["f1"]["project"], by_id["f1"]["slug"]) == ("", sanitize(str(folder)))
+    assert by_id["r1"]["project"] == str(folder / "repo")
+
+    def fired(cwd):
+        transcript = str(cfg.projects_dir / sanitize(str(cwd)) / "s1.jsonl")
+        return [r["id"] for r in guard_hook.matching(rules, "command", "echo =====", transcript, str(cwd))]
+
+    assert fired(folder) == ["f1"]
+    assert fired(folder / "repo") == ["r1"]  # a repository inside the folder
+    assert fired(folder / "notes") == []  # a folder project of its own

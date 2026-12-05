@@ -14,7 +14,7 @@ from agent_reflect import guard, reflect, session_roots
 from agent_reflect.config import Config
 from agent_reflect.ledger import State
 from agent_reflect.llm import LlmError
-from agent_reflect.projects import memory_dir_for, sanitize
+from agent_reflect.projects import canonical_root, memory_dir_for, sanitize
 from agent_reflect.reflect import run
 
 NOW = datetime(2026, 10, 20, 3, 0, 0, tzinfo=timezone.utc)
@@ -1026,3 +1026,39 @@ def test_a_fresh_install_starts_counting_reads_on_the_next_run(tmp_path):
     path = tmp_path / "state.json"
     path.write_text(json.dumps({"installed_at": "2026-10-01T00:00:00Z"}))
     assert load_state(path).reads_since is None
+
+
+def test_a_session_in_a_listed_folder_is_a_project(env, monkeypatch):
+    # a folder outside git the config lists (D:\\AI with its tools and notes) is a project; Claude Code
+    # keys the memory of a session outside git by the folder it started in, so that folder is the root
+    from dataclasses import replace
+
+    monkeypatch.setattr(reflect, "resolve_project_root", lambda cwd: None)
+    folder = env.tmp / "work"
+    cfg = replace(env.cfg, folders=(folder,))
+    start = folder / "notes"
+    env.add("f", _signal_entries(cwd=str(start)), slug=sanitize(str(start)))
+    env.add("o", _signal_entries(session="s2", cwd=str(env.tmp / "elsewhere")), slug="-elsewhere")
+    result = run(cfg, env.state, now=NOW, llm=Calls(result=NEW_HIGH))
+    assert result["outcomes"]["no_project"] == 1  # a folder the config does not list is still none
+    (lesson,) = env.state.lessons.values()
+    assert lesson.project_root == canonical_root(str(start))
+    assert Path(lesson.memory_dir) == memory_dir_for(cfg.projects_dir, Path(canonical_root(str(start))))
+
+
+def test_git_still_wins_inside_a_listed_folder(env, monkeypatch):
+    from dataclasses import replace
+
+    cfg = replace(env.cfg, folders=(env.tmp,))
+    env.add("g", _signal_entries(cwd=str(env.root / "src")))  # env's git answers env.root for any folder
+    run(cfg, env.state, now=NOW, llm=Calls(result=NEW_HIGH))
+    (lesson,) = env.state.lessons.values()
+    assert lesson.project_root == str(env.root)
+    # and so does the root noted at the start of a session whose worktree is gone
+    env.state.lessons.clear()
+    monkeypatch.setattr(reflect, "resolve_project_root", lambda cwd: None)
+    p = env.add("w", _signal_entries(session="s3", cwd=str(env.tmp / "wt")))
+    _record_start(env, p, env.root)
+    run(cfg, env.state, now=NOW, llm=Calls(result=NEW_HIGH))
+    (lesson,) = env.state.lessons.values()
+    assert lesson.project_root == str(env.root)

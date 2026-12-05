@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from agent_reflect import i18n
-from agent_reflect.projects import IS_WINDOWS, sanitize
+from agent_reflect.projects import IS_WINDOWS, sanitize, under
 
 # A consolidate run's id: its start time, also the name of its backup folders.
 RUN_ID_FORMAT = "%Y%m%dT%H%M%S"
@@ -43,6 +43,8 @@ class UserSettings:
     keep_worktrees: bool = True
     # the claude to run, when it is not where the official installer puts it nor on PATH (resolve_claude_bin)
     claude_bin: Path | None = None
+    # folders outside git whose sessions are projects too (Config.folder_for)
+    folders: tuple[Path, ...] = ()
 
 
 _USER_KEYS = {"repos", "upstream", "cursor_repos", "cursor_sync", "language", "keep_worktrees", "claude_bin", "folders"}
@@ -129,9 +131,22 @@ def load_user_settings(path: Path, home: Path, windows: bool = IS_WINDOWS) -> Us
     claude_bin = data.get("claude_bin")
     if claude_bin is not None:
         claude_bin = _abs_path(path, "claude_bin", claude_bin, home)
+    folders = _folders(path, data.get("folders", []), home, windows)
     return UserSettings(repos=repos, upstream_sources=tuple(upstream),
                         cursor_repos=frozenset(cursor_repos), cursor_sync=cursor_sync, language=language,
-                        keep_worktrees=keep_worktrees, claude_bin=claude_bin)
+                        keep_worktrees=keep_worktrees, claude_bin=claude_bin, folders=folders)
+
+
+def _folders(path: Path, value: object, home: Path, windows: bool) -> tuple[Path, ...]:
+    """The listed folders, each absolute; one in a scratch dir or Claude's own tree would never be a project."""
+    if not isinstance(value, list):
+        raise ConfigError(f"{path}: folders must be a list of absolute paths")
+    folders = tuple(_abs_path(path, "folders", v, home) for v in value)
+    scratch = (*temp_dirs(windows), home / ".claude")
+    for folder in folders:
+        if any(under(str(folder), str(d), windows) for d in scratch):
+            raise ConfigError(f"{path}: folders: {folder} is in a scratch dir or in ~/.claude, never a project")
+    return folders
 
 
 def temp_dirs(windows: bool = IS_WINDOWS) -> tuple[Path, ...]:
@@ -192,6 +207,18 @@ class Config:
     # since, an unpublished one is replaced by the next run. Off, it is removed at once. A worktree
     # the run applied nothing in goes either way: it holds nothing.
     keep_worktrees: bool = True
+    # folders outside git whose sessions are projects too, each rooted where the session started:
+    # Claude Code keys the memory of a session outside git by that folder
+    folders: tuple[Path, ...] = ()
+
+    def folder_for(self, cwd: str) -> Path | None:
+        """The nearest listed folder `cwd` is in, or None."""
+        hits = [folder for folder in self.folders if under(cwd, str(folder))]
+        return max(hits, key=lambda folder: len(str(folder)), default=None)
+
+    def is_folder_project(self, root: str) -> bool:
+        """True for a project root in a listed folder with no git of its own: a repository there stays one."""
+        return self.folder_for(root) is not None and not (Path(root) / ".git").exists()
 
     @property
     def home(self) -> Path:
@@ -305,6 +332,7 @@ class Config:
             cursor_sync=user.cursor_sync,
             language=i18n.resolve(user.language),
             keep_worktrees=user.keep_worktrees,
+            folders=user.folders,
         )
 
     @classmethod

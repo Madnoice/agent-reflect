@@ -684,6 +684,9 @@ class _Run:
                     self.invalid(f"promotion lesson {lesson_id}", "already promoted into another target")
                 elif _is_rules(target) and lesson.project_root != str(self.cfg.repos[target.repo]):
                     self.invalid(f"promotion lesson {lesson_id}", f"not a lesson of {target.repo}")
+                elif target.kind != "personal" and self.cfg.is_folder_project(lesson.project_root):
+                    self.invalid(f"promotion lesson {lesson_id}",
+                                 "a folder project's lesson goes to personal skills only")
                 else:
                     used_lessons.add(lesson_id)
                     promo.lessons.append(lesson)

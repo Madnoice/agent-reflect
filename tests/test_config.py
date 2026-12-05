@@ -145,6 +145,8 @@ def test_default_takes_the_user_settings(tmp_path):
     ('cursor_sync = "yes"\n', "cursor_sync"),
     ('language = "de"\n', "language must be"),
     ('keep_worktrees = "no"\n', "keep_worktrees"),
+    ('folders = "~/notes"\n', "folders must be a list"),
+    ('folders = ["notes"]\n', "folders must be an absolute path"),
 ])
 def test_an_unusable_config_file_is_refused_with_the_reason(tmp_path, text, says):
     if sys.platform == "win32" and "[repos]" in text:
@@ -314,3 +316,33 @@ def test_auto_reads_the_windows_ui_language(tmp_path, monkeypatch):
     monkeypatch.setattr(i18n, "ui_lcid", lambda: 0x0419)
     assert i18n.resolve("auto", {"LANG": "en_US.UTF-8"}, _prefs(tmp_path, None)) == "ru"
     assert i18n.resolve("auto", {}, _prefs(tmp_path, ["en-US"])) == "en"  # macOS preferences come first
+
+
+def test_folders_are_read_as_absolute_paths(tmp_path):
+    # a home of its own: tmp_path is in a scratch dir (%TEMP%, /var/folders), where no folder is a project
+    home, work = (Path("C:/Users/u"), "C:/work") if sys.platform == "win32" else (Path("/home/u"), "/srv/work")
+    path = _settings(tmp_path, f'folders = ["~/notes", "{work}"]\n')
+    assert load_user_settings(path, home).folders == (home / "notes", Path(work))
+    assert Config.default(path).folders == (Path.home() / "notes", Path(work))
+    assert load_user_settings(tmp_path / "missing.toml", tmp_path).folders == ()
+
+
+def test_a_folder_under_a_scratch_dir_is_refused(tmp_path):
+    # sessions there are never a project (Config.no_project_roots): listing one would do nothing
+    scratch = (config_module.temp_dirs()[-1] / "notes").as_posix()
+    for folder in (scratch, "~/.claude/notes"):
+        with pytest.raises(ConfigError, match="never a project"):
+            load_user_settings(_settings(tmp_path, f'folders = ["{folder}"]\n'), tmp_path)
+
+
+def test_folder_for_is_the_nearest_listed_folder_and_a_folder_project_has_no_git(tmp_path):
+    from dataclasses import replace
+
+    work, inner = tmp_path / "work", tmp_path / "work" / "inner"
+    cfg = replace(Config.under(tmp_path), folders=(work, inner))
+    assert cfg.folder_for(str(inner / "x")) == inner and cfg.folder_for(str(work / "x")) == work
+    assert cfg.folder_for(str(tmp_path / "workshop")) is None and cfg.folder_for(str(tmp_path)) is None
+    (work / "repo" / ".git").mkdir(parents=True)
+    assert cfg.is_folder_project(str(work)) and cfg.is_folder_project(str(work / "notes"))
+    assert not cfg.is_folder_project(str(work / "repo"))  # a repository inside it stays a repository
+    assert not cfg.is_folder_project(str(tmp_path / "elsewhere"))

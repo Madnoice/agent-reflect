@@ -828,10 +828,13 @@ def project_for(cfg: Config, cwd: str | None, noted: str | None = None) -> Path 
 
     Git answers for the folder the session started in. When that folder is gone (a worktree
     removed before the night), `noted` answers: the root the session-start hook wrote down.
+    Outside git, a folder in one the config lists is a project of its own, as Claude Code keys its memory.
     """
     root = resolve_project_root(cwd)
     if root is None and noted:
         root = Path(canonical_root(noted))
+    if root is None and cwd and cfg.folder_for(cwd) is not None:
+        root = Path(canonical_root(cwd))
     if root is None or any(Path(root).is_relative_to(d) for d in cfg.no_project_roots):
         return None
     return root

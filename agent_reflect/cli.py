@@ -676,7 +676,7 @@ def _cmd_guard(cfg: Config, args: argparse.Namespace) -> int:
         text = " ".join(args.args)
         if on == "command":
             text = shell_text(text)  # as the hook reads it
-        for rule in guard.rules(load_state(cfg.state_file)):
+        for rule in guard.rules(load_state(cfg.state_file), cfg):
             if rule["on"] == on and re.search(rule["pattern"], text):
                 print(f"{rule['id']}  {rule['text']}")
         return 0

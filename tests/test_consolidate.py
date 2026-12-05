@@ -1443,3 +1443,19 @@ def test_the_weekly_plan_sees_which_lessons_block(env):
     lesson = _lesson(env, "aaaa0001")
     lesson.block = True
     assert "блокирует: да" in consolidate.build_plan_prompt(env.cfg, [lesson], set(), {}, {}, [])
+
+
+def test_folder_lessons_only_go_to_personal_skills(env):
+    # a folder outside git has no repository to open a PR in, nor do its lessons belong in another one
+    folder = env.tmp / "work"
+    env.cfg = replace(env.cfg, folders=(folder,))
+    lesson = _lesson(env, "aaaa0003", project=folder)
+    plan = _plan(promotions=[_promote("repo:webapp:check-logic", [lesson.id])])
+    git = FakeGit(env.origin)
+    summary = _run(env, FakeLlm(plan, edits={"repo:webapp:check-logic": _edit()}), git)
+    assert "prepare_worktree" not in git.names() and summary["prs"] == []
+    assert lesson.status == "live"
+    assert _invalid(summary) == [(f"promotion lesson {lesson.id}", "a folder project's lesson goes to personal skills only")]
+    summary = _run(env, FakeLlm(_plan(promotions=[_promote("personal:alpha", [lesson.id])]),
+                                edits={"personal:alpha": _edit()}), force=True)
+    assert lesson.status == "promoted"

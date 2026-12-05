@@ -87,6 +87,8 @@ flowchart LR
 
 A session belongs to the project of the folder it started in, and a subagent to its parent's. Git says whose checkout the folder is, so a session in a linked worktree counts for the main repository. A worktree is often removed before the night, and then git has nothing to answer: for that, a hook notes the main repository of a session that starts in a linked worktree (a new session or a `/clear`, not a resume or a compaction) in `session-roots.jsonl`, keyed by session id, and the night uses the note when the folder is gone. Once the file passes 256 KB it is cut down to the first note of each session whose transcript is still on disk.
 
+A session outside git belongs to no project, unless it started in a folder that `folders` lists (see [Configuration](#configuration)). Then the folder it started in is its project, the way Claude Code keys its memory, and a repository inside the listed folder is still a project of its own. Such a project's lessons show only in sessions that start in that very folder, not in a repository or a folder below it; they move only into your personal skills, and Cursor's index is left alone there.
+
 **Finds the moments worth learning from**, before any model is called:
 
 - a tool call that failed, and a quiet failure the tool did not report as one (`command not found`, a traceback, `Permission denied`, a non-zero exit code);
@@ -292,6 +294,8 @@ uv sync
 
 `install` registers two Task Scheduler tasks, `agent-reflect-reflect` and `agent-reflect-consolidate`, at the same times. Each starts the checkout's `.venv\Scripts\pythonw.exe`, so no window opens at night; a night the machine was off or asleep runs once it is on again, on battery too. Their output goes to `logs\reflect.out.log` and `logs\reflect.err.log` (and the same for `consolidate`), and a run that crashes shows a toast that opens the error log. The hooks go into `%USERPROFILE%\.claude\settings.json` as the venv's `python.exe` with the script in `args`, with no shell between Claude Code and the hook, so neither Git Bash nor PowerShell starts before every tool call. `language = "auto"` reads the language Windows shows itself in, since Task Scheduler sets no `LANG`.
 
+A folder with no git where you work with Claude Code, such as a `D:\AI` of tools and notes, gives lessons once `folders` lists it.
+
 For now Windows has no `[repos]`: the weekly run moves lessons into your personal skills, but opens no PR in a repository, and a config with `[repos]` is refused there. `agent-reflect uninstall` deletes both tasks and the hooks.
 
 Turn off Claude Code's built-in memory consolidation, or agent-reflect will not touch memory:
@@ -315,6 +319,10 @@ language = "auto"
 
 # The claude to run, when it is neither at ~/.local/bin/claude (claude.exe on Windows) nor on PATH.
 # claude_bin = "D:/tools/claude/claude.exe"
+
+# Folders outside git whose sessions count as projects too (none by default). Each session's project is
+# the folder it started in; a session in a repository inside them still goes to that repository.
+# folders = ["~/notes", "D:/AI"]
 
 # Keep .cursor/skills copies in step with the skills (off by default).
 # Top-level keys go above the first [table]: TOML puts anything below it inside that table.

@@ -16,8 +16,9 @@ CURSOR_LINK_TEMPLATE = r"](.cursor/memory/\1)"
 
 
 def sync(cfg: "Config", project_root: Path, memory_dir: Path) -> bool:
-    """Regenerate the Cursor index only while the Cursor copies are kept (cfg.cursor_sync)."""
-    return cfg.cursor_sync and regenerate(project_root, memory_dir)
+    """Regenerate the Cursor index only while the Cursor copies are kept (cfg.cursor_sync), and never
+    in a folder project (cfg.folders): the Cursor index is kept for repositories only."""
+    return cfg.cursor_sync and not cfg.is_folder_project(str(project_root)) and regenerate(project_root, memory_dir)
 
 
 def regenerate(project_root: Path, memory_dir: Path) -> bool:

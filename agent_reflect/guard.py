@@ -84,19 +84,22 @@ def _compiles(pattern: str) -> bool:
     return bool(pattern)
 
 
-def rules(state: State) -> list[dict]:
+def rules(state: State, cfg: Config | None = None) -> list[dict]:
     """A rule per trigger that compiles: of every trusted lesson, then of the user's own rules.
 
     `on` says what the pattern is matched against: a shell command, the path of a file being
-    edited, or what a failed shell command printed.
+    edited, or what a failed shell command printed. A lesson of a folder project (cfg.folders)
+    goes by its transcripts' folder alone: by the session's cwd it would fire in every
+    repository and folder project below it too.
     """
     out = []
     for lesson in sorted(state.lessons.values(), key=lambda item: item.id):
         if lesson.status not in ACTIVE:
             continue
+        folder = cfg is not None and cfg.is_folder_project(lesson.project_root)
         for on, pattern in lesson.patterns():
             if _compiles(pattern):
-                rule = {"id": lesson.id, "file": lesson.file, "project": lesson.project_root,
+                rule = {"id": lesson.id, "file": lesson.file, "project": "" if folder else lesson.project_root,
                         "slug": sanitize(lesson.project_root), "on": on, "pattern": pattern,
                         "text": squash(lesson.lesson)[:TEXT_MAX]}
                 if on == "command" and lesson.block:
@@ -140,7 +143,7 @@ def sync(cfg: Config, state: State) -> bool:
     The error-rules mark follows: the hook after a shell command goes on only while it is there.
     """
     path = guard_dir(cfg) / RULES_NAME
-    current = rules(state)
+    current = rules(state, cfg)
     mark = guard_dir(cfg) / ERROR_RULES_MARK
     if any(rule["on"] == "error" for rule in current):
         mark.parent.mkdir(parents=True, exist_ok=True)
