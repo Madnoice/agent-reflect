@@ -55,7 +55,7 @@ def _hook(tmp_path, payload, rules=None):
     guard_dir.mkdir(exist_ok=True)
     if rules is not None:
         (guard_dir / guard.RULES_NAME).write_text(json.dumps({"rules": rules}), encoding="utf-8")
-    proc = subprocess.run([sys.executable, guard_hook.__file__], input=json.dumps(payload), text=True,
+    proc = subprocess.run([sys.executable, guard_hook.__file__], input=json.dumps(payload), encoding="utf-8",
                           capture_output=True, env={"AGENT_REFLECT_GUARD_DIR": str(guard_dir), "PATH": "/usr/bin:/bin"})
     fires = guard_dir / guard.FIRES_NAME
     return proc, (fires.read_text(encoding="utf-8").splitlines() if fires.exists() else [])
@@ -108,6 +108,18 @@ def test_the_hook_reads_its_payload_as_utf8_with_or_without_a_byte_order_mark(tm
     assert proc.returncode == 0 and b"additionalContext" in proc.stdout
 
 
+def test_the_hook_writes_its_answer_in_utf8_whatever_the_console_takes(tmp_path):
+    # Claude Code reads UTF-8; Python's own stdout would be cp1252 on an English Windows, which has no Cyrillic
+    guard_dir = tmp_path / "guard"
+    guard_dir.mkdir()
+    (guard_dir / guard.RULES_NAME).write_text(json.dumps({"rules": RULES}), encoding="utf-8")
+    proc = subprocess.run([sys.executable, guard_hook.__file__], input=json.dumps(_payload("echo =====")).encode(),
+                          capture_output=True, env={"AGENT_REFLECT_GUARD_DIR": str(guard_dir), "PATH": "/usr/bin:/bin",
+                                                    "PYTHONIOENCODING": "ascii"})
+    out = json.loads(proc.stdout.decode("utf-8"))["hookSpecificOutput"]
+    assert "Пиши `echo \"=====\"` в кавычках." in out["additionalContext"]
+
+
 def test_the_hook_knows_the_project_by_its_cwd_too(tmp_path):
     proc, _ = _hook(tmp_path, _payload("echo =====", transcript="", cwd=PROJECT + "/lib"), RULES)
     assert "additionalContext" in proc.stdout
@@ -127,7 +139,7 @@ def test_the_hook_never_fails_a_command_over_its_own_files(tmp_path, rules_text)
         (guard_dir / guard.RULES_NAME).write_text(rules_text, encoding="utf-8")
     proc, _ = _hook(tmp_path, _payload("echo ====="))
     assert (proc.returncode, proc.stdout, proc.stderr) == (0, "", "")
-    proc = subprocess.run([sys.executable, guard_hook.__file__], input="не json", text=True, capture_output=True,
+    proc = subprocess.run([sys.executable, guard_hook.__file__], input="не json", encoding="utf-8", capture_output=True,
                           env={"AGENT_REFLECT_GUARD_DIR": str(guard_dir), "PATH": "/usr/bin:/bin"})
     assert (proc.returncode, proc.stdout) == (0, "")
 

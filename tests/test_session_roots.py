@@ -35,7 +35,7 @@ def repo(tmp_path):
 
 def _start(hook_dir, payload):
     text = payload if isinstance(payload, str) else json.dumps(payload)
-    return subprocess.run([sys.executable, session_hook.__file__], input=text, text=True, capture_output=True,
+    return subprocess.run([sys.executable, session_hook.__file__], input=text, encoding="utf-8", capture_output=True,
                           env={**GIT_ENV, "AGENT_REFLECT_GUARD_DIR": str(hook_dir)}, timeout=30)
 
 

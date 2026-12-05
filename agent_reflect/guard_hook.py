@@ -238,7 +238,9 @@ def main() -> int:
                    "permissionDecisionReason": render_block(blocking)}
         else:
             out = {"hookEventName": event, "additionalContext": render(hits, on)}
-        print(json.dumps({"hookSpecificOutput": out}, ensure_ascii=False))
+        # in UTF-8, as Claude Code reads it, whatever Python's stdout would take (cp1252 on an English Windows)
+        sys.stdout.buffer.write((json.dumps({"hookSpecificOutput": out}, ensure_ascii=False) + "\n").encode("utf-8"))
+        sys.stdout.flush()
     except Exception:
         return 0
     return 0

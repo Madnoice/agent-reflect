@@ -53,7 +53,7 @@ import re  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
-from pathlib import Path  # noqa: E402
+from pathlib import Path, PurePosixPath  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
 import pytest  # noqa: E402
@@ -177,7 +177,7 @@ def _hook(tmp_path, payload, rules):
     (guard_dir / guard.RULES_NAME).write_text(json.dumps({"rules": rules}), encoding="utf-8")
     if any(rule.get("on") == "error" for rule in rules):  # as guard.sync: on Windows the hook looks for it itself
         (guard_dir / guard.ERROR_RULES_MARK).touch()
-    proc = subprocess.run([sys.executable, guard_hook.__file__], input=json.dumps(payload), text=True,
+    proc = subprocess.run([sys.executable, guard_hook.__file__], input=json.dumps(payload), encoding="utf-8",
                           capture_output=True, env={"AGENT_REFLECT_GUARD_DIR": str(guard_dir), "PATH": "/usr/bin:/bin"})
     fires = guard_dir / guard.FIRES_NAME
     return proc, (fires.read_text(encoding="utf-8").splitlines() if fires.exists() else [])
@@ -533,7 +533,7 @@ def test_the_reflect_prompt_lists_a_moved_lesson_with_its_mark():
     moved = _moved(at=datetime(2026, 10, 1, tzinfo=timezone.utc))
     old = _lesson("p0", status="promoted")
     state = State(lessons={"p1": moved, "p0": old, "r1": _lesson("r1", status="removed")})
-    assert [lesson.id for lesson in prompt_lessons(state, Path(moved.project_root))] == ["p1"]
+    assert [lesson.id for lesson in prompt_lessons(state, PurePosixPath(moved.project_root))] == ["p1"]
     assert _auto_line(moved).startswith("p1 [перенесён в скилл 2026-10-01T00:00:00Z]: ")
 
 
@@ -1048,7 +1048,7 @@ def test_a_rollback_of_a_personal_skill_ends_the_watch_on_its_moves(tmp_path):
     assert ended == ["p1"]
     assert (state.lessons["p1"].effect, state.lessons["p2"].effect) == ("rolled_back", "")
     # p1's rule is gone from the skill; p2 is still watched while its PR waits
-    assert prompt_lessons(state, Path(state.lessons["p1"].project_root)) == [state.lessons["p2"]]
+    assert prompt_lessons(state, PurePosixPath(state.lessons["p1"].project_root)) == [state.lessons["p2"]]
 
 
 def test_the_patterns_of_a_lesson_are_listed_in_one_place():

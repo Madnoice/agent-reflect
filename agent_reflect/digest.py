@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 from collections import Counter
 from datetime import date, datetime, timedelta, tzinfo
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
 from . import chart, effect, fsutil, health, host, i18n, memory_reads, proc, recent, usage
@@ -560,7 +560,7 @@ def _powershell(which) -> str:
         root = parser.get("automount", "root", fallback=root).strip().strip("'\"") or root
     except (OSError, configparser.Error):
         pass
-    return str(Path(root) / _POWERSHELL_ON_C)
+    return str(PurePosixPath(root) / _POWERSHELL_ON_C)  # a path inside WSL, whatever runs this
 
 
 # A Windows toast, from WSL or Windows itself. The text comes in through the environment (from WSL, WSLENV

@@ -142,7 +142,7 @@ def _hook(tmp_path, payload, rules=None):
     guard_dir.mkdir(exist_ok=True)
     if rules is not None:
         (guard_dir / guard.RULES_NAME).write_text(json.dumps({"rules": rules}), encoding="utf-8")
-    proc = subprocess.run([sys.executable, guard_hook.__file__], input=json.dumps(payload), text=True,
+    proc = subprocess.run([sys.executable, guard_hook.__file__], input=json.dumps(payload), encoding="utf-8",
                           capture_output=True, env={"AGENT_REFLECT_GUARD_DIR": str(guard_dir), "PATH": "/usr/bin:/bin"})
     fires = guard_dir / guard.FIRES_NAME
     return proc, ([json.loads(line) for line in fires.read_text(encoding="utf-8").splitlines()]
@@ -287,6 +287,7 @@ def test_a_path_trigger_that_matches_any_file_is_refused(cli, capsys):
     assert load_state(cli.state_file).lessons["a1"].path_trigger == ""
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX project path is no absolute path on Windows")
 def test_a_rule_of_the_users_own_is_added_listed_and_removed(cli, capsys):
     assert main(["guard", "add", "phone", r"\bemulator\b", "--text", "Прогон — на телефоне."]) == 0
     (rule,) = load_state(cli.state_file).user_guards
@@ -699,6 +700,7 @@ def test_staged_lists_what_waits_with_its_evidence_and_the_command(shelf, capsys
     assert "agent-reflect approve wait0001" in out and "live0001" not in out
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX project path is no absolute path on Windows")
 def test_a_retired_lesson_comes_back_when_its_mistake_repeats_in_another_session(shelf, tmp_path):
     from agent_reflect.reflect import apply_verdict as apply
     main(["retire", "live0001"])
