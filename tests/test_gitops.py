@@ -189,26 +189,50 @@ def test_commit_and_push_command_sequence(tmp_path):
     ]
 
 
-def test_file_history_lists_the_latest_commits_to_one_path_since_a_date_oldest_first(tmp_path):
+def _history_repo(tmp_path):
     repo = tmp_path / "repo"
     _git(tmp_path, "init", "-q", "-b", "main", str(repo))
 
-    def commit(day: str, name: str, message: str) -> None:
-        (repo / name).write_text(message + "\n", encoding="utf-8")
-        stamp = f"2026-11-{day}T12:00:00Z"
+    def run(stamp: str, *argv: str) -> None:
         env = {**os.environ, "GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp}
-        for argv in (["add", name], ["-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", message]):
-            subprocess.run(["git", *argv], cwd=repo, check=True, capture_output=True, env=env)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e", *argv], cwd=repo, check=True,
+                       capture_output=True, env=env)
 
-    commit("01", "SKILL.md", "docs: before the first case")
-    commit("05", "SKILL.md", "docs: first fix")
-    commit("06", "other.md", "docs: another file")
-    commit("07", "SKILL.md", "docs: second fix")
-    commit("09", "SKILL.md", "docs: third fix")
+    def commit(stamp: str, name: str, message: str) -> None:
+        (repo / name).write_text(message + "\n", encoding="utf-8", newline="\n")
+        run(stamp, "add", name)
+        run(stamp, "commit", "-qm", message)
+
+    return repo, run, commit
+
+
+def test_file_history_lists_the_latest_commits_to_one_path_since_a_time_oldest_first(tmp_path):
+    repo, _, commit = _history_repo(tmp_path)
+    commit("2026-11-01T12:00:00Z", "SKILL.md", "docs: before the first case")
+    commit("2026-11-05T12:00:00Z", "SKILL.md", "docs: first fix")
+    commit("2026-11-06T12:00:00Z", "other.md", "docs: another file")
+    commit("2026-11-07T23:30:00+03:00", "SKILL.md", "docs: second fix")  # timed in UTC, whatever the committer's zone
+    commit("2026-11-09T12:00:00Z", "SKILL.md", "docs: third fix")
 
     assert gitops.file_history(repo, "SKILL.md", "2026-11-03T00:00:00Z", 30) == [
-        ("2026-11-05", "docs: first fix"), ("2026-11-07", "docs: second fix"), ("2026-11-09", "docs: third fix")]
+        ("2026-11-05T12:00:00Z", "docs: first fix"), ("2026-11-07T20:30:00Z", "docs: second fix"),
+        ("2026-11-09T12:00:00Z", "docs: third fix")]
     # the cap keeps the latest commits, still oldest first
     assert gitops.file_history(repo, "SKILL.md", "2026-11-03T00:00:00Z", 2) == [
-        ("2026-11-07", "docs: second fix"), ("2026-11-09", "docs: third fix")]
+        ("2026-11-07T20:30:00Z", "docs: second fix"), ("2026-11-09T12:00:00Z", "docs: third fix")]
     assert gitops.file_history(repo, "SKILL.md", "2026-11-10T00:00:00Z", 30) == []
+
+
+def test_file_history_counts_a_merged_branch_from_when_it_landed(tmp_path):
+    repo, run, commit = _history_repo(tmp_path)
+    commit("2026-11-01T12:00:00Z", "SKILL.md", "docs: before the first case")
+    run("2026-11-02T12:00:00Z", "checkout", "-qb", "fix")
+    commit("2026-11-02T12:00:00Z", "SKILL.md", "docs: fix made before the case")
+    run("2026-11-02T12:00:00Z", "checkout", "-q", "main")
+    commit("2026-11-04T12:00:00Z", "other.md", "docs: another file")
+    run("2026-11-06T12:00:00Z", "merge", "--no-ff", "-q", "fix", "-m",
+        "Merge pull request #7 from team/fix\n\ndocs: run the gate before every commit")
+
+    # landed after the case although made before it, and named by the pull request's title
+    assert gitops.file_history(repo, "SKILL.md", "2026-11-03T00:00:00Z", 30) == [
+        ("2026-11-06T12:00:00Z", "docs: run the gate before every commit")]

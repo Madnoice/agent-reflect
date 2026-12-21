@@ -177,17 +177,25 @@ def commits_touching(repo: Path, since: str, until: str, paths: list[str],
 
 def file_history(worktree: Path, rel_path: str, since: str, limit: int,
                  run=proc.run) -> list[tuple[str, str]]:
-    """(date, subject) of the last `limit` non-merge commits since `since` that touch `rel_path`,
-    oldest first, dated by when they were committed.
+    """(time, subject) of the last `limit` commits since `since` that changed `rel_path` on the
+    checked-out branch's own line, oldest first, timed in UTC as YYYY-MM-DDTHH:MM:SSZ.
 
-    A subject in bytes that are not UTF-8 reads with U+FFFD in their place."""
-    out = _git(worktree, ["log", "--reverse", "--no-merges", "--format=%cs%x1f%s", f"--since={since}",
-                          f"--max-count={limit}", "--", rel_path], run, errors="replace")
+    The line is walked by first parents: a branch merged in is its merge commit, timed by when it
+    landed rather than when its commits were made, and named by the merge's first body line (a pull
+    request's title) when it has one. A subject in bytes that are not UTF-8 reads with U+FFFD in
+    their place."""
+    out = _git(worktree, ["log", "--reverse", "--first-parent", "--format=%ct%x1f%P%x1f%s%x1f%b%x1e",
+                          f"--since={since}", f"--max-count={limit}", "--", rel_path], run, errors="replace")
     rows = []
-    for line in out.splitlines():
-        parts = line.split("\x1f")
-        if len(parts) == 2:
-            rows.append((parts[0], parts[1]))
+    for record in out.split("\x1e"):
+        parts = record.strip("\n").split("\x1f")
+        if len(parts) != 4 or not parts[0].isdigit():
+            continue
+        stamp, parents, subject, body = parts
+        title = next((line.strip() for line in body.splitlines() if line.strip()), "")
+        if len(parents.split()) > 1 and title:
+            subject = title
+        rows.append((datetime.fromtimestamp(int(stamp), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), subject))
     return rows
 
 
