@@ -63,6 +63,8 @@ _CYRILLIC = re.compile("[Ѐ-ӿ]")
 REDACTED = "[REDACTED]"
 TEXT_MAX = 300
 USER_TEXT_MAX = 4000
+# The edit model sees at most this many of the target file's latest commits since the first evidence.
+HISTORY_MAX = 30
 _WRITE_ERRORS = (MemoryWriteError, MemoryIndexError, OSError, UnicodeEncodeError)
 
 
@@ -86,7 +88,7 @@ EDIT_SCHEMA: dict = _object({
     "why_en": _STR,
 })
 
-_TAGS = DataTags(("auto_lessons", "user_rules", "targets", "target_file", "lessons"))
+_TAGS = DataTags(("auto_lessons", "user_rules", "targets", "target_file", "lessons", "history"))
 
 
 def is_due(state: State, now: datetime, interval_days: int) -> bool:
@@ -299,11 +301,28 @@ def build_plan_prompt(cfg: Config, auto: list[Lesson], eligible_ids: set[str],
     )
 
 
+def _cases(lesson: Lesson) -> str:
+    """Each piece of a lesson's evidence with its date: the edit model weighs it against the file's history."""
+    return "".join(
+        f"\n  Случай {str(e.get('ts', ''))[:10] or 'без даты'}: {_TAGS.defuse(squash(str(e.get('text', ''))))[:TEXT_MAX]}"
+        for e in lesson.evidence if isinstance(e, dict)
+    )
+
+
+def _history_block(history: list[tuple[str, str]] | None) -> str:
+    if history is None:
+        return "истории правок нет: файл не в git или git не ответил"
+    if not history:
+        return "после первого случая файл не менялся"
+    return "\n".join(f"{date} {_TAGS.defuse(squash(subject))[:TEXT_MAX]}" for date, subject in history)
+
+
 def build_edit_prompt(target: Target, text: str, lessons: list[Lesson],
-                      user_texts: list[tuple[str, str]], reasons: list[str]) -> str:
+                      user_texts: list[tuple[str, str]], reasons: list[str],
+                      history: list[tuple[str, str]] | None = None) -> str:
     lesson_block = "\n".join(
         f"- [{lesson.id}] Когда: {_TAGS.defuse(squash(lesson.cue))}\n  Делать: {_TAGS.defuse(squash(lesson.lesson))}\n"
-        f"  Почему: {_TAGS.defuse(squash(lesson.why))}\n  Повторов: {lesson.repeats}"
+        f"  Почему: {_TAGS.defuse(squash(lesson.why))}\n  Повторов: {lesson.repeats}{_cases(lesson)}"
         for lesson in lessons
     )
     reason = _TAGS.defuse(squash("; ".join(r for r in reasons if r)))
@@ -320,6 +339,7 @@ def build_edit_prompt(target: Target, text: str, lessons: list[Lesson],
         text=_TAGS.defuse(text),
         lessons=lesson_block or "—",
         user_rules=rules or "—",
+        history=_history_block(history),
     )
 
 
@@ -704,11 +724,12 @@ class _Run:
             promo.reasons.append(_line(item.get("reason")))
         return [p for p in chosen.values() if p.lessons or p.files]
 
-    def ask_edit(self, promo: _Promotion, text: str) -> _Edit | None:
+    def ask_edit(self, promo: _Promotion, text: str,
+                 history: list[tuple[str, str]] | None = None) -> _Edit | None:
         """The model's edit for one target, or None with an event recorded."""
         key = promo.target.key
         prompt = build_edit_prompt(promo.target, text, promo.lessons,
-                                   [(f, self.user_texts[f]) for f in promo.files], promo.reasons)
+                                   [(f, self.user_texts[f]) for f in promo.files], promo.reasons, history)
         try:
             edit = self.llm(self.cfg, self.cfg.consolidate_model, prompt, EDIT_SCHEMA,
                             effort=self.cfg.consolidate_effort)
@@ -882,7 +903,7 @@ class _Run:
         except (OSError, UnicodeDecodeError) as exc:
             self.state.event("edit_failed", target=promo.target.key, error=error_text(exc))
             return None
-        edit = self.ask_edit(promo, text)
+        edit = self.ask_edit(promo, text, self.history_of(dest, promo))
         if edit is None:
             return None
         try:
@@ -893,6 +914,20 @@ class _Run:
             return None
         self.check_size(promo.target.key, after)
         return replace(edit, diff=unified_diff(text, after, rel))
+
+    def history_of(self, dest: Path, promo: _Promotion) -> list[tuple[str, str]] | None:
+        """The target file's commits since the promotion's first evidence, or None with an event when
+        git cannot say. A session the file was fixed for after it happened no longer argues for an edit."""
+        stamps = [e.get("ts") for lesson in promo.lessons for e in lesson.evidence if isinstance(e, dict)]
+        stamps += [e.get("ts") for path in promo.files for e in self.user_files.get(path, []) if isinstance(e, dict)]
+        stamps = [ts for ts in stamps if isinstance(ts, str) and ts]
+        if not stamps:
+            return None
+        try:
+            return self.git.file_history(dest, promo.target.rel_path, min(stamps), HISTORY_MAX)
+        except GitError as exc:
+            self.state.event("git_failed", step="file_history", target=promo.target.key, error=error_text(exc))
+            return None
 
     def check_size(self, key: str, after: str) -> None:
         """An advisory, never a refusal: a skill this long is due for a human's trim."""

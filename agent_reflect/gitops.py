@@ -175,6 +175,22 @@ def commits_touching(repo: Path, since: str, until: str, paths: list[str],
     return rows
 
 
+def file_history(worktree: Path, rel_path: str, since: str, limit: int,
+                 run=proc.run) -> list[tuple[str, str]]:
+    """(date, subject) of the last `limit` non-merge commits since `since` that touch `rel_path`,
+    oldest first, dated by when they were committed.
+
+    A subject in bytes that are not UTF-8 reads with U+FFFD in their place."""
+    out = _git(worktree, ["log", "--reverse", "--no-merges", "--format=%cs%x1f%s", f"--since={since}",
+                          f"--max-count={limit}", "--", rel_path], run, errors="replace")
+    rows = []
+    for line in out.splitlines():
+        parts = line.split("\x1f")
+        if len(parts) == 2:
+            rows.append((parts[0], parts[1]))
+    return rows
+
+
 def commit_diff(repo: Path, sha: str, paths: list[str], run=proc.run) -> str:
     """What one commit changed in `paths`, as a unified diff; bytes that are not UTF-8 read as U+FFFD."""
     return _git(repo, ["show", "--format=", "--unified=3", sha, "--", *paths], run, errors="replace")

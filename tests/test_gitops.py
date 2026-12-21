@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -186,3 +187,28 @@ def test_commit_and_push_command_sequence(tmp_path):
         ["git", "-C", str(tmp_path), "rev-parse", "HEAD"],
         ["git", "-C", str(tmp_path), "push", "-u", "origin", "br"],
     ]
+
+
+def test_file_history_lists_the_latest_commits_to_one_path_since_a_date_oldest_first(tmp_path):
+    repo = tmp_path / "repo"
+    _git(tmp_path, "init", "-q", "-b", "main", str(repo))
+
+    def commit(day: str, name: str, message: str) -> None:
+        (repo / name).write_text(message + "\n", encoding="utf-8")
+        stamp = f"2026-11-{day}T12:00:00Z"
+        env = {**os.environ, "GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp}
+        for argv in (["add", name], ["-c", "user.name=t", "-c", "user.email=t@e", "commit", "-qm", message]):
+            subprocess.run(["git", *argv], cwd=repo, check=True, capture_output=True, env=env)
+
+    commit("01", "SKILL.md", "docs: before the first case")
+    commit("05", "SKILL.md", "docs: first fix")
+    commit("06", "other.md", "docs: another file")
+    commit("07", "SKILL.md", "docs: second fix")
+    commit("09", "SKILL.md", "docs: third fix")
+
+    assert gitops.file_history(repo, "SKILL.md", "2026-11-03T00:00:00Z", 30) == [
+        ("2026-11-05", "docs: first fix"), ("2026-11-07", "docs: second fix"), ("2026-11-09", "docs: third fix")]
+    # the cap keeps the latest commits, still oldest first
+    assert gitops.file_history(repo, "SKILL.md", "2026-11-03T00:00:00Z", 2) == [
+        ("2026-11-07", "docs: second fix"), ("2026-11-09", "docs: third fix")]
+    assert gitops.file_history(repo, "SKILL.md", "2026-11-10T00:00:00Z", 30) == []
