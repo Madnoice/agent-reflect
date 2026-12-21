@@ -198,7 +198,7 @@ def test_new_high_confidence_goes_live(env):
     assert lesson.project_root == str(env.project)
     assert lesson.memory_dir == str(env.memory)
     assert lesson.evidence == [
-        {"session": "s1", "ts": "2026-10-20T02:00:00Z", "text": _new()["evidence"]}
+        {"session": "s1", "ts": "2026-10-20T02:00:00Z", "first_ts": "2026-10-20T01:00:00Z", "text": _new()["evidence"]}
     ]
     assert f"- [{path.name}]({path.name}) — {HOOK}\n" in _index(env)
     assert _index(env).startswith(INDEX)
@@ -230,7 +230,8 @@ def test_repeat_promotes_staged_to_live(env):
     path = env.memory / lesson.file
     assert lesson.status == "live"
     assert lesson.repeats == 2
-    assert lesson.evidence[-1] == {"session": "s2", "ts": "2026-10-21T01:00:00Z", "text": "[1] снова заблокирован"}
+    assert lesson.evidence[-1] == {"session": "s2", "ts": "2026-10-21T01:00:00Z", "first_ts": "2026-10-20T01:00:00Z",
+                                   "text": "[1] снова заблокирован"}
     assert len(lesson.evidence) == 2
     assert lesson.updated_at == LATER
     assert lesson.sha256 == _sha(path)
@@ -294,7 +295,8 @@ def test_user_rule_repeat_recorded_file_untouched(env):
     assert _apply(env, verdict) == "user_rule_repeat"
     assert _sha(user_path) == before
     assert env.state.user_rule_repeats == {
-        str(user_path): [{"session": "s1", "ts": "2026-10-20T02:00:00Z", "text": "[3] git checkout -b second [REDACTED]"}]
+        str(user_path): [{"session": "s1", "ts": "2026-10-20T02:00:00Z", "first_ts": "2026-10-20T01:00:00Z",
+                          "text": "[3] git checkout -b second [REDACTED]"}]
     }
     assert env.state.lessons == {}
     assert _index(env) == INDEX
@@ -617,7 +619,8 @@ def test_violation_of_a_live_lesson_is_counted_apart_from_repeats(env):
     assert _apply_later(env, _violated(lesson_id)) == "violated"
     lesson = env.state.lessons[lesson_id]
     assert (lesson.repeats, lesson.violations, lesson.last_violated_at) == (1, 1, LATER)
-    assert lesson.evidence[-1] == {"session": "s2", "ts": "2026-10-21T02:00:00Z", "text": "[3] снова повторил коммит",
+    assert lesson.evidence[-1] == {"session": "s2", "ts": "2026-10-21T02:00:00Z", "first_ts": "2026-10-21T01:00:00Z",
+                                   "text": "[3] снова повторил коммит",
                                    "violated": True}
     assert lesson.updated_at == LATER and lesson.status == "live"
     assert lesson.sha256 == _sha(env.memory / lesson.file)

@@ -811,7 +811,11 @@ def _text(verdict: dict, name: str) -> str:
 
 
 def _evidence(segment: Segment, text: str) -> dict:
-    return {"session": segment.session_id, "ts": segment.last_ts, "text": text}
+    """The segment's span goes with it: what it shows happened between its first and last message."""
+    entry = {"session": segment.session_id, "ts": segment.last_ts, "text": text}
+    if segment.first_ts:
+        entry["first_ts"] = segment.first_ts
+    return entry
 
 
 def _bad(state: State, segment: Segment, project_root: Path, kind: str, reason: str) -> str:

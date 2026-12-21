@@ -175,6 +175,30 @@ def commits_touching(repo: Path, since: str, until: str, paths: list[str],
     return rows
 
 
+def file_history(worktree: Path, rel_path: str, since: str, limit: int,
+                 run=proc.run) -> list[tuple[str, str]]:
+    """(time, subject) of the last `limit` commits since `since` that changed `rel_path` on the
+    checked-out branch's own line, oldest first, timed in UTC as YYYY-MM-DDTHH:MM:SSZ.
+
+    The line is walked by first parents: a branch merged in is its merge commit, timed by when it
+    landed rather than when its commits were made, and named by the merge's first body line (a pull
+    request's title) when it has one. A subject in bytes that are not UTF-8 reads with U+FFFD in
+    their place."""
+    out = _git(worktree, ["log", "--reverse", "--first-parent", "--format=%ct%x1f%P%x1f%s%x1f%b%x1e",
+                          f"--since={since}", f"--max-count={limit}", "--", rel_path], run, errors="replace")
+    rows = []
+    for record in out.split("\x1e"):
+        parts = record.strip("\n").split("\x1f")
+        if len(parts) != 4 or not parts[0].isdigit():
+            continue
+        stamp, parents, subject, body = parts
+        title = next((line.strip() for line in body.splitlines() if line.strip()), "")
+        if len(parents.split()) > 1 and title:
+            subject = title
+        rows.append((datetime.fromtimestamp(int(stamp), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), subject))
+    return rows
+
+
 def commit_diff(repo: Path, sha: str, paths: list[str], run=proc.run) -> str:
     """What one commit changed in `paths`, as a unified diff; bytes that are not UTF-8 read as U+FFFD."""
     return _git(repo, ["show", "--format=", "--unified=3", sha, "--", *paths], run, errors="replace")

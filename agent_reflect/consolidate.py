@@ -63,6 +63,11 @@ _CYRILLIC = re.compile("[Ѐ-ӿ]")
 REDACTED = "[REDACTED]"
 TEXT_MAX = 300
 USER_TEXT_MAX = 4000
+# The edit model sees at most this many of the target file's latest commits since the first evidence.
+HISTORY_MAX = 30
+# A case whose session start is unknown is dated by its end; the history reaches this far before it,
+# so a commit made in that same session is still shown.
+CASE_START_MARGIN = timedelta(days=1)
 _WRITE_ERRORS = (MemoryWriteError, MemoryIndexError, OSError, UnicodeEncodeError)
 
 
@@ -86,7 +91,8 @@ EDIT_SCHEMA: dict = _object({
     "why_en": _STR,
 })
 
-_TAGS = DataTags(("auto_lessons", "user_rules", "targets", "target_file", "lessons"))
+# Every tag is defused in the target file too, so a tag here must be a word no skill writes after a `<`.
+_TAGS = DataTags(("auto_lessons", "user_rules", "targets", "target_file", "lessons", "target_history"))
 
 
 def is_due(state: State, now: datetime, interval_days: int) -> bool:
@@ -299,17 +305,68 @@ def build_plan_prompt(cfg: Config, auto: list[Lesson], eligible_ids: set[str],
     )
 
 
+def _utc(at: datetime) -> str:
+    return at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _case_start(entry: dict) -> datetime | None:
+    """When the session behind one piece of evidence could have started: its segment's first message,
+    else a margin before the time it carries (a segment's end, or the moment of a correction)."""
+    start = parse_ts(entry.get("first_ts"))
+    if start is not None:
+        return start
+    end = parse_ts(entry.get("ts"))
+    return end - CASE_START_MARGIN if end is not None else None
+
+
+def _cases(evidence) -> str:
+    """One line per session behind the evidence, timed in UTC, for the edit model to weigh against
+    the file's history: a session's span when its start is known, else the latest it could have been."""
+    sessions: dict[str, list[dict]] = {}
+    for i, entry in enumerate(evidence):
+        if isinstance(entry, dict):
+            sessions.setdefault(str(entry.get("session") or f"#{i}"), []).append(entry)
+    lines = []
+    for entries in sessions.values():
+        ends = [at for at in (parse_ts(e.get("ts")) for e in entries) if at]
+        starts = [at for at in (parse_ts(e.get("first_ts")) for e in entries) if at]
+        if not ends:
+            when = "без даты"
+        elif len(starts) == len(entries):
+            when = f"{_utc(min(starts))} → {_utc(max(ends))}"
+        else:
+            when = f"не позже {_utc(max(ends))}"
+        text = " / ".join(dict.fromkeys(squash(str(e.get("text", ""))) for e in entries))
+        lines.append(f"\n  Случай {when}: {_TAGS.defuse(text)[:TEXT_MAX]}")
+    return "".join(lines)
+
+
+def _history_block(history: list[tuple[str, str]] | None) -> str:
+    if history is None:
+        return "истории правок нет: файл не в git или git не ответил"
+    if not history:
+        return "с первого случая файл не менялся"
+    return "\n".join(f"{_utc(at) if (at := parse_ts(stamp)) else stamp} {_TAGS.defuse(squash(subject))[:TEXT_MAX]}"
+                     for stamp, subject in history)
+
+
 def build_edit_prompt(target: Target, text: str, lessons: list[Lesson],
-                      user_texts: list[tuple[str, str]], reasons: list[str]) -> str:
+                      user_texts: list[tuple[str, str]], reasons: list[str],
+                      history: list[tuple[str, str]] | None = None,
+                      user_cases: dict[str, list[dict]] | None = None) -> str:
     lesson_block = "\n".join(
         f"- [{lesson.id}] Когда: {_TAGS.defuse(squash(lesson.cue))}\n  Делать: {_TAGS.defuse(squash(lesson.lesson))}\n"
-        f"  Почему: {_TAGS.defuse(squash(lesson.why))}\n  Повторов: {lesson.repeats}"
+        f"  Почему: {_TAGS.defuse(squash(lesson.why))}\n  Повторов: {lesson.repeats}{_cases(lesson.evidence)}"
         for lesson in lessons
     )
     reason = _TAGS.defuse(squash("; ".join(r for r in reasons if r)))
     if reason:
         lesson_block = f"Причина переноса: {reason}\n\n{lesson_block}".rstrip()
-    rules = "\n\n".join(f"### {Path(path).name}\n{_TAGS.defuse(body)}" for path, body in user_texts)
+    user_cases = user_cases or {}
+    rules = "\n\n".join(
+        f"### {Path(path).name}\n{_TAGS.defuse(body)}"
+        + (f"\n\nСессии, где агент её нарушил:{cases}" if (cases := _cases(user_cases.get(path, []))) else "")
+        for path, body in user_texts)
     budget = ("\n- Этот файл агент читает целиком в каждой сессии, поэтому он не должен расти: правка может "
               "добавить в него не больше одной строки. Добавляешь правило — сожми в него или убери рядом то, "
               "что оно покрывает; если так не выходит, ответь `skip: true`." if _is_rules(target) else "")
@@ -320,6 +377,7 @@ def build_edit_prompt(target: Target, text: str, lessons: list[Lesson],
         text=_TAGS.defuse(text),
         lessons=lesson_block or "—",
         user_rules=rules or "—",
+        target_history=_history_block(history),
     )
 
 
@@ -704,11 +762,13 @@ class _Run:
             promo.reasons.append(_line(item.get("reason")))
         return [p for p in chosen.values() if p.lessons or p.files]
 
-    def ask_edit(self, promo: _Promotion, text: str) -> _Edit | None:
+    def ask_edit(self, promo: _Promotion, text: str,
+                 history: list[tuple[str, str]] | None = None) -> _Edit | None:
         """The model's edit for one target, or None with an event recorded."""
         key = promo.target.key
         prompt = build_edit_prompt(promo.target, text, promo.lessons,
-                                   [(f, self.user_texts[f]) for f in promo.files], promo.reasons)
+                                   [(f, self.user_texts[f]) for f in promo.files], promo.reasons, history,
+                                   {f: self.user_files.get(f, []) for f in promo.files})
         try:
             edit = self.llm(self.cfg, self.cfg.consolidate_model, prompt, EDIT_SCHEMA,
                             effort=self.cfg.consolidate_effort)
@@ -882,7 +942,7 @@ class _Run:
         except (OSError, UnicodeDecodeError) as exc:
             self.state.event("edit_failed", target=promo.target.key, error=error_text(exc))
             return None
-        edit = self.ask_edit(promo, text)
+        edit = self.ask_edit(promo, text, self.history_of(dest, promo))
         if edit is None:
             return None
         try:
@@ -893,6 +953,22 @@ class _Run:
             return None
         self.check_size(promo.target.key, after)
         return replace(edit, diff=unified_diff(text, after, rel))
+
+    def history_of(self, dest: Path, promo: _Promotion) -> list[tuple[str, str]] | None:
+        """The target file's commits since the earliest session behind the promotion could have started,
+        or None with an event when git cannot say. A session the file was fixed for after it happened
+        no longer argues for an edit."""
+        evidence = [e for lesson in promo.lessons for e in lesson.evidence]
+        evidence += [e for path in promo.files for e in self.user_files.get(path, [])]
+        starts = [at for at in (_case_start(e) for e in evidence if isinstance(e, dict)) if at]
+        if not starts:
+            return None
+        since = min(starts).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            return self.git.file_history(dest, promo.target.rel_path, since, HISTORY_MAX)
+        except GitError as exc:
+            self.state.event("git_failed", step="file_history", target=promo.target.key, error=error_text(exc))
+            return None
 
     def check_size(self, key: str, after: str) -> None:
         """An advisory, never a refusal: a skill this long is due for a human's trim."""
